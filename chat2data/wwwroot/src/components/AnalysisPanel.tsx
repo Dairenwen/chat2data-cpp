@@ -12,10 +12,9 @@ export type AnalysisResult = {
 export function AnalysisPanel({ result }: { result?: AnalysisResult }) {
   if (!result?.charts?.length) {
     return (
-      <EmptyState
-        title="暂无分析结果"
-        hint="当前接口设计的流式响应只包含回答文本，分析任务、关键发现、总结和图表待后端提供对应字段后展示。"
-      />
+      <div className="grid min-h-full place-items-center">
+        <EmptyState title="暂无分析结果" />
+      </div>
     )
   }
   return (

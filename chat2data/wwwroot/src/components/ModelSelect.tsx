@@ -25,8 +25,8 @@ export function ModelSelect({ models, loading, error, value, onChange, lockedNam
   if (loading) return <span className="text-xs text-muted-foreground" role="status">模型加载中…</span>
   if (error || !models?.length) {
     return (
-      <span className="text-xs text-muted-foreground" role="alert" title={error ? errorMessage(error) : undefined}>
-        模型不可用：{error ? errorMessage(error) : "服务端未返回可用模型"}
+      <span className="text-xs text-muted-foreground" role="alert" title={error ? errorMessage(error) : "服务端未返回可用模型"}>
+        模型不可用
       </span>
     )
   }
@@ -34,13 +34,13 @@ export function ModelSelect({ models, loading, error, value, onChange, lockedNam
     <Select.Root value={value} onValueChange={onChange}>
       <Select.Trigger
         aria-label="选择模型"
-        className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-md border px-2 text-xs transition-ui hover:bg-accent"
+        className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full px-2 text-xs transition-ui hover:bg-accent"
       >
         <Select.Value placeholder="选择模型" />
         <Select.Icon><ChevronDown className="size-3.5" aria-hidden="true" /></Select.Icon>
       </Select.Trigger>
       <Select.Portal>
-        <Select.Content position="popper" side="top" sideOffset={4} className="z-50 min-w-48 rounded-md border bg-popover p-1 shadow-float">
+        <Select.Content position="popper" side="top" sideOffset={4} className="z-50 min-w-48 rounded-xl border bg-popover p-1.5 shadow-float">
           <Select.Viewport>
             {models.map((model) => (
               <Select.Item

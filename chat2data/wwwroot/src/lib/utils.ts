@@ -5,6 +5,27 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+// HTTP 开发地址通过选区复制，HTTPS 优先使用浏览器剪贴板 API。
+export async function copyText(text: string) {
+  if (navigator.clipboard) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const previous = document.activeElement as HTMLElement | null
+  const input = document.createElement("textarea")
+  input.value = text
+  input.style.position = "fixed"
+  input.style.opacity = "0"
+  document.body.append(input)
+  try {
+    input.select()
+    if (!document.execCommand("copy")) throw new Error("复制失败")
+  } finally {
+    input.remove()
+    previous?.focus({ preventScroll: true })
+  }
+}
+
 export function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`

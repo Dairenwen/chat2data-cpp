@@ -1,33 +1,48 @@
-// 登录页右侧的静态产品示意：窗口栏 + 迷你对话 + 柱状图，全部用代码绘制。
-const bars = [46, 72, 58, 88, 64]
+// 登录页循环短片展示文件、解析、数据库、AI 与分析结果之间的数据流转。
+import { Pause, Play } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { useMediaQuery } from "../hooks/useMediaQuery"
+import { useApp } from "../store/app"
+import { Button } from "./ui"
 
 export function AuthShowcase() {
+  const theme = useApp((state) => state.theme)
+  const systemDark = useMediaQuery("(prefers-color-scheme: dark)")
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)")
+  const visible = useMediaQuery("(min-width: 1024px)")
+  const dark = theme === "dark" || (theme === "system" && systemDark)
+  const source = `./media/data-flow-${dark ? "dark" : "light"}`
+  const video = useRef<HTMLVideoElement>(null)
+  const [playing, setPlaying] = useState(!reducedMotion)
+
+  useEffect(() => { if (reducedMotion) setPlaying(false) }, [reducedMotion])
+  useEffect(() => {
+    if (playing && visible) video.current?.play().catch(() => setPlaying(false))
+    else video.current?.pause()
+  }, [playing, source, visible])
+
+  if (!visible) return null
+
   return (
-    <div className="w-full max-w-md rounded-md border bg-card shadow-demo" aria-hidden="true">
-      <div className="relative flex h-9 items-center border-b px-3">
-        <div className="flex gap-1.5">
-          {[0, 1, 2].map((i) => <span key={i} className="size-2.5 rounded-full bg-muted-foreground/40" />)}
-        </div>
-        <span className="absolute inset-x-0 text-center text-xs text-muted-foreground">智能 Excel 助手</span>
-      </div>
-      <div className="grid gap-4 p-5 text-sm">
-        <div className="ml-auto max-w-[80%] rounded-md border bg-background px-3 py-2">各季度销售额对比如何？</div>
-        <p className="leading-relaxed">第四季度销售额最高，较第一季度增长约 90%，华东区域贡献最大。</p>
-        <div className="rounded-md border bg-background p-4">
-          <div className="flex h-24 items-end gap-3">
-            {bars.map((height, index) => (
-              <span
-                key={index}
-                className="flex-1 rounded-t-xs"
-                style={{ height: `${height}%`, background: index === 3 ? "var(--ember)" : "var(--chart-1)" }}
-              />
-            ))}
-          </div>
-          <div className="mt-2 flex justify-between text-xs text-muted-foreground">
-            <span>Q1</span><span>Q2</span><span>Q3</span><span>Q4</span><span>Q5</span>
-          </div>
-        </div>
-      </div>
-    </div>
+    <section aria-label="项目数据流转演示" className="relative w-full max-w-2xl overflow-hidden rounded-3xl">
+      <video
+        ref={video}
+        src={`${source}.webm`}
+        poster={`${source}.png`}
+        autoPlay={playing}
+        loop muted playsInline preload="metadata"
+        aria-label="文件进入 Chat2Data，经解析和数据库处理后生成 AI 分析结果"
+        onError={() => setPlaying(false)}
+        className="aspect-[1000/920] w-full object-contain"
+      />
+      <Button
+        variant="outline" size="icon"
+        aria-label={playing ? "暂停演示" : "播放演示"}
+        className="absolute right-5 bottom-5 rounded-full bg-background/80"
+        onClick={() => setPlaying((value) => !value)}
+      >
+        {playing ? <Pause /> : <Play />}
+      </Button>
+    </section>
   )
 }

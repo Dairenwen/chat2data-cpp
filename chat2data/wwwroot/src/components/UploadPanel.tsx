@@ -37,14 +37,14 @@ export function UploadPanel({ disabledReason, stage, percent, active, error, acc
   }
 
   return (
-    <div className="grid gap-4 p-4">
+    <div className="grid gap-4 p-4 text-center">
       <div
         onDragOver={(event) => { event.preventDefault(); if (!disabled) setOver(true) }}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
         title={disabledReason}
         className={cn(
-          "grid justify-items-center gap-3 rounded-md border border-dashed px-6 py-12 text-center transition-ui",
+          "grid justify-items-center gap-3 rounded-md px-4 py-12 transition-ui",
           over && "bg-accent",
           disabled && "opacity-60",
         )}
@@ -77,7 +77,7 @@ export function UploadPanel({ disabledReason, stage, percent, active, error, acc
 
       {stage !== "idle" && (
         <div className="grid gap-2 rounded-md border bg-card p-4" role="status" aria-live="polite">
-          <ol className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+          <ol className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs">
             {order.map((item) => {
               const reached = order.indexOf(stage) >= order.indexOf(item)
               return (

@@ -9,7 +9,9 @@ import { db } from "../api/db"
 import type { DatabaseConfig } from "../api/db"
 import { files } from "../api/files"
 import { sqliteExt } from "../lib/constants"
+import { queryClient } from "../lib/query"
 import { cn } from "../lib/utils"
+import { PageLayout } from "./PageLayout"
 import { PasswordInput } from "./PasswordInput"
 import { Button, Input } from "./ui"
 
@@ -28,7 +30,7 @@ type MySqlValues = z.infer<typeof mysqlSchema>
 
 function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
   return (
-    <label className="grid gap-1.5 text-sm">
+    <label className="grid min-w-0 gap-1.5 text-sm">
       {label}
       {children}
       {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
@@ -56,17 +58,17 @@ function MySqlForm({ onConnected }: Props) {
   })
 
   return (
-    <form onSubmit={submit} className="grid gap-4" noValidate>
+    <form onSubmit={submit} className="grid items-start gap-x-6 gap-y-5 @lg:grid-cols-2" noValidate>
       <Field label="主机地址" error={errors.host?.message}><Input autoComplete="off" {...form.register("host")} /></Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="端口号" error={errors.port?.message}><Input inputMode="numeric" {...form.register("port")} /></Field>
-        <Field label="字符集" error={errors.charset?.message}><Input {...form.register("charset")} /></Field>
-      </div>
+      <Field label="端口号" error={errors.port?.message}><Input inputMode="numeric" {...form.register("port")} /></Field>
       <Field label="数据库名称" error={errors.name?.message}><Input autoComplete="off" {...form.register("name")} /></Field>
+      <Field label="字符集" error={errors.charset?.message}><Input {...form.register("charset")} /></Field>
       <Field label="用户名" error={errors.username?.message}><Input autoComplete="off" {...form.register("username")} /></Field>
       <Field label="密码" error={errors.password?.message}><PasswordInput autoComplete="off" {...form.register("password")} /></Field>
-      {error != null && <p role="alert" className="text-sm text-destructive">{errorMessage(error)}</p>}
-      <Button type="submit" disabled={isSubmitting}>{isSubmitting ? "连接中…" : "连接"}</Button>
+      {error != null && <p role="alert" className="text-sm text-destructive @lg:col-span-2">{errorMessage(error)}</p>}
+      <div className="grid @lg:col-span-2 @lg:flex @lg:justify-end">
+        <Button type="submit" className="@lg:min-w-32" disabled={isSubmitting}>{isSubmitting ? "连接中…" : "连接"}</Button>
+      </div>
     </form>
   )
 }
@@ -100,6 +102,8 @@ function SqliteForm({ onConnected }: Props) {
     setError(null)
     try {
       setFileId(await files.uploadSqlite(file, setPercent))
+      // 上传完成后刷新文件列表，避免切换到「我的文件」时显示旧数据。
+      void queryClient.invalidateQueries({ queryKey: ["files"] })
     } catch (failure) {
       setError(failure)
     } finally {
@@ -122,8 +126,8 @@ function SqliteForm({ onConnected }: Props) {
   }
 
   return (
-    <ol className="grid gap-4">
-      <li className="grid gap-2 text-sm">
+    <ol className="grid items-start gap-x-6 gap-y-5 @xl:grid-cols-3">
+      <li className="grid min-w-0 gap-2 text-sm">
         <span>1. 浏览：选择 .db 文件</span>
         <div className="flex items-center gap-3">
           <Button variant="outline" disabled={!!busy} onClick={() => input.current?.click()}>浏览</Button>
@@ -143,7 +147,7 @@ function SqliteForm({ onConnected }: Props) {
         <span>3. 连接</span>
         <div><Button disabled={!fileId || !!busy} onClick={() => void connect()}>{busy === "connect" ? "连接中…" : "连接"}</Button></div>
       </li>
-      {error != null && <li role="alert" className="text-sm text-destructive">{errorMessage(error)}</li>}
+      {error != null && <li role="alert" className="text-sm text-destructive @xl:col-span-3">{errorMessage(error)}</li>}
     </ol>
   )
 }
@@ -151,12 +155,8 @@ function SqliteForm({ onConnected }: Props) {
 export function DbConnectForm({ onConnected }: Props) {
   const [type, setType] = useState<"MySQL" | "SQLite">("MySQL")
   return (
-    <div className="mx-auto grid w-full max-w-md gap-5 p-6">
-      <div>
-        <h2 className="text-xl">连接数据库</h2>
-        <p className="mt-1 text-sm text-muted-foreground">目前仅支持 MySQL 和 SQLite。数据库密码只在内存中使用，不会被保存。</p>
-      </div>
-      <div role="tablist" aria-label="数据库类型" className="grid grid-cols-2 gap-1 rounded-md border bg-card p-1">
+    <PageLayout title="连接数据库" className="@container grid gap-8">
+      <div role="tablist" aria-label="数据库类型" className="segmented w-full max-w-sm [&>button]:flex-1">
         {(["MySQL", "SQLite"] as const).map((item) => (
           <button
             key={item}
@@ -170,6 +170,6 @@ export function DbConnectForm({ onConnected }: Props) {
         ))}
       </div>
       {type === "MySQL" ? <MySqlForm onConnected={onConnected} /> : <SqliteForm onConnected={onConnected} />}
-    </div>
+    </PageLayout>
   )
 }

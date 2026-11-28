@@ -1,6 +1,6 @@
-// 工作台布局：聊天 | 可折叠数据区（文件预览 / 结果分析）。移动端使用底部三标签“对话 / 数据 / 分析”。
+// 工作台布局：桌面端可调整宽度或折叠数据区，移动端通过底部标签切换。
 import { BarChart3, MessageSquare, PanelRightClose, PanelRightOpen, Table2 } from "lucide-react"
-import { type ReactNode, useState } from "react"
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useId, useRef, useState } from "react"
 import { cn } from "../lib/utils"
 import { Button } from "./ui"
 
@@ -25,41 +25,84 @@ const tabs: { value: Tab; label: string; icon: typeof Table2 }[] = [
   { value: "analysis", label: "结果分析", icon: BarChart3 },
 ]
 
+const minDataWidth = 34
+const maxDataWidth = 64
+
 export function AssistantWorkbench({ title, chat, data, analysis, dataLabel = "文件预览", dataToolbar, tab, onTabChange }: Props) {
   const [collapsed, setCollapsed] = useState(false)
   const [mobile, setMobile] = useState<MobileTab>("chat")
+  const [dataWidth, setDataWidth] = useState(45)
+  const workbench = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ pointerId: number; clientX: number; dataWidth: number; workbenchWidth: number } | null>(null)
+  const dataPanelId = useId()
+
+  function resizeDataPanel(width: number) {
+    setDataWidth(Math.max(minDataWidth, Math.min(maxDataWidth, width)))
+  }
+
+  function startResize(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || drag.current || !workbench.current) return
+    event.preventDefault()
+    event.currentTarget.focus()
+    // 捕获指针，使光标移出分隔条后仍可继续拖动。
+    event.currentTarget.setPointerCapture(event.pointerId)
+    drag.current = {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      dataWidth,
+      workbenchWidth: workbench.current.clientWidth,
+    }
+  }
+
+  function resizeFromPointer(event: PointerEvent<HTMLDivElement>) {
+    const start = drag.current
+    if (!start || start.pointerId !== event.pointerId) return
+    resizeDataPanel(start.dataWidth + (start.clientX - event.clientX) * 100 / start.workbenchWidth)
+  }
+
+  function resizeFromKeyboard(event: KeyboardEvent<HTMLDivElement>) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
+    event.preventDefault()
+    if (event.key === "Home") resizeDataPanel(minDataWidth)
+    else if (event.key === "End") resizeDataPanel(maxDataWidth)
+    else resizeDataPanel(dataWidth + (event.key === "ArrowLeft" ? 3 : -3))
+  }
 
   const panel = (
     <>
-      <div className="flex h-[52px] shrink-0 items-center gap-2 border-b px-3">
-        <div role="tablist" aria-label="数据区" className="hidden gap-1 md:flex">
+      <div className="hidden h-[52px] shrink-0 items-center gap-1 border-b px-2 md:flex">
+        <div role="tablist" aria-label="数据区" className="flex min-w-0 flex-1 gap-1 overflow-x-auto p-1">
           {tabs.map(({ value, label, icon: Icon }) => (
             <button
               key={value}
               role="tab"
               aria-selected={tab === value}
               onClick={() => onTabChange(value)}
-              className={cn("flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-ui", tab === value ? "bg-secondary" : "text-muted-foreground hover:text-foreground")}
+              className={cn("flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm transition-ui", tab === value ? "bg-secondary" : "text-muted-foreground hover:text-foreground")}
             >
               <Icon className="size-4" strokeWidth={1.5} />{value === "data" ? dataLabel : label}
             </button>
           ))}
         </div>
-        <div className="min-w-0 flex-1">{tab === "data" && dataToolbar}</div>
-        <Button variant="ghost" size="icon" aria-label="收起数据区" className="hidden md:inline-flex" onClick={() => setCollapsed(true)}>
+        <Button variant="ghost" size="icon" aria-label="收起数据区" onClick={() => setCollapsed(true)}>
           <PanelRightClose />
         </Button>
       </div>
+      {tab === "data" && dataToolbar && <div className="shrink-0 border-b px-3 py-2">{dataToolbar}</div>}
       <div className="min-h-0 flex-1 overflow-auto">{tab === "data" ? data : analysis}</div>
     </>
   )
 
   return (
-    <div className="flex h-full min-h-0 flex-col md:flex-row">
+    <div
+      ref={workbench}
+      className="flex h-full min-h-0 animate-[enter_220ms_ease-out] flex-col gap-0 md:flex-row md:py-3 md:pr-3"
+      style={{ "--workbench-data-width": `${dataWidth}%` } as CSSProperties}
+    >
       {/* 桌面端：聊天 */}
       <section aria-label="对话" className={cn("min-h-0 min-w-0 flex-1 flex-col", mobile === "chat" ? "flex" : "hidden md:flex")}>
-        <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 px-4">
-          <h1 className="truncate text-base">{title}</h1>
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-5">
+          <h1 className="truncate text-sm font-medium">{title}</h1>
           {collapsed && (
             <Button variant="ghost" size="icon" aria-label="展开数据区" className="hidden md:inline-flex" onClick={() => setCollapsed(false)}>
               <PanelRightOpen />
@@ -69,15 +112,38 @@ export function AssistantWorkbench({ title, chat, data, analysis, dataLabel = "�
         {chat}
       </section>
 
-      {/* 数据区：桌面端占 40–50% 宽度，可折叠；移动端按标签切换 */}
       {!collapsed && (
-        <aside
-          aria-label="数据区"
-          className={cn("min-h-0 flex-1 flex-col border-l md:w-[45%] md:max-w-[50%] md:flex-none", mobile === "chat" ? "hidden md:flex" : "flex")}
+        <div
+          role="separator"
+          aria-label="调整数据区宽度"
+          aria-orientation="vertical"
+          aria-controls={dataPanelId}
+          aria-valuemin={minDataWidth}
+          aria-valuemax={maxDataWidth}
+          aria-valuenow={Math.round(dataWidth)}
+          aria-valuetext={`数据区占工作台宽度的 ${Math.round(dataWidth)}%`}
+          tabIndex={0}
+          onPointerDown={startResize}
+          onPointerMove={resizeFromPointer}
+          onLostPointerCapture={() => { drag.current = null }}
+          onKeyDown={resizeFromKeyboard}
+          className="relative z-10 hidden w-3 shrink-0 cursor-col-resize touch-none select-none items-center justify-center transition-ui before:absolute before:inset-y-0 before:inset-x-0 md:flex"
         >
-          {panel}
-        </aside>
+          <span aria-hidden="true" className="pointer-events-none h-8 w-0.5 rounded-full bg-border" />
+        </div>
       )}
+
+      <aside
+        id={dataPanelId}
+        aria-label="数据区"
+        className={cn(
+          "workspace-pane min-h-0 min-w-0 flex-1 flex-col rounded-none border-0 md:w-[var(--workbench-data-width)] md:flex-none md:rounded-2xl md:border",
+          mobile === "chat" ? "hidden" : "flex",
+          collapsed ? "md:hidden" : "md:flex",
+        )}
+      >
+        {panel}
+      </aside>
 
       <nav aria-label="移动端标签" className="grid shrink-0 grid-cols-3 border-t md:hidden">
         {([

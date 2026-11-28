@@ -42,7 +42,7 @@ export function SheetPreview({ fileId, initial }: { fileId: string; initial?: Ex
       <div className="min-h-0 flex-1 overflow-auto p-3">
         {detail.isError ? (
           <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
-        ) : !data ? <ListSkeleton /> : data.data.length ? (
+        ) : detail.isPending || !data ? <ListSkeleton /> : data.data.length ? (
           <DataTable columns={data.columns} rows={data.data} startRow={(data.currentPage - 1) * data.pageSize + 1} />
         ) : <p className="p-4 text-sm text-muted-foreground">该工作表没有数据。</p>}
       </div>

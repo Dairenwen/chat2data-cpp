@@ -36,6 +36,10 @@ function uploadBinary(
   signal?: AbortSignal,
 ) {
   return new Promise<{ fileId?: string }>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ApiError("上传已取消。", "aborted"))
+      return
+    }
     const requestId = newRequestId()
     const params = new URLSearchParams({ requestId, sessionId: getSessionId() ?? "", ...query })
     const xhr = new XMLHttpRequest()
@@ -52,7 +56,9 @@ function uploadBinary(
       const reply = new Response(xhr.responseText, { status: xhr.status })
       parseReply<{ fileId?: string }>(path, reply, requestId).then(resolve, reject)
     }
-    signal?.addEventListener("abort", () => xhr.abort(), { once: true })
+    const abort = () => xhr.abort()
+    signal?.addEventListener("abort", abort, { once: true })
+    xhr.onloadend = () => signal?.removeEventListener("abort", abort)
     xhr.send(file)
   })
 }
@@ -63,9 +69,10 @@ export const files = {
     return data?.fileList ?? []
   },
   // 上传第一步：提交文件信息获取 fileId，fileExt 不带点号。
-  async uploadInfo(fileName: string, fileSize: number, fileExt: string) {
+  async uploadInfo(fileName: string, fileSize: number, fileExt: string, signal?: AbortSignal) {
     const data = await request<{ fileId: string }>("/api/file/upload/info", {
       body: { fileInfo: { fileName, fileSize, fileExt } },
+      signal,
     })
     return requireId(data?.fileId, "网关未返回文件 ID。")
   },
@@ -76,10 +83,10 @@ export const files = {
     const data = await uploadBinary("/api/file/sqlite/upload", { filename: file.name }, file, onProgress, signal)
     return requireId(data?.fileId, "网关未返回文件 ID。")
   },
-  preview: (fileId: string, sheetName?: string, page?: number, pageSize?: number) =>
-    request<ExcelPreview>("/api/file/preview", { body: { fileId, sheetName, page, pageSize } }),
+  preview: (fileId: string, sheetName?: string, page?: number, pageSize?: number, signal?: AbortSignal) =>
+    request<ExcelPreview>("/api/file/preview", { body: { fileId, sheetName, page, pageSize }, signal }),
   remove: (fileId: string) => request(`/api/file/${encodeURIComponent(fileId)}`, { method: "DELETE" }),
   download: (fileId: string) => requestBlob("/api/file/download", { fileId }),
-  mapChat: (fileId: string, chatSessionId: string) =>
-    request("/api/file/chat/map", { body: { fileId, chatSessionId } }),
+  mapChat: (fileId: string, chatSessionId: string, signal?: AbortSignal) =>
+    request("/api/file/chat/map", { body: { fileId, chatSessionId }, signal }),
 }

@@ -1,4 +1,4 @@
-// 基础组件：全部使用 4px 圆角和细线边框，不使用胶囊形。
+// 基础控件共享圆角、悬停、焦点和禁用反馈。
 import { cva, type VariantProps } from "class-variance-authority"
 import { AlertTriangle, Inbox, RefreshCw } from "lucide-react"
 import type { ComponentProps, ReactNode } from "react"
@@ -7,14 +7,14 @@ import { cn } from "../lib/utils"
 
 const buttonVariants = cva(
   "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm transition-ui " +
-    "disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
+    "active:translate-y-px disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary/90",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/70",
         outline: "border bg-card text-foreground hover:bg-accent",
-        ghost: "text-foreground/60 hover:text-foreground hover:underline",
+        ghost: "text-muted-foreground hover:bg-accent hover:text-foreground",
         destructive: "bg-destructive text-[#f7f7f4] hover:bg-destructive/90",
       },
       size: { default: "h-9 px-4", sm: "h-8 px-3", icon: "size-9" },
@@ -33,7 +33,7 @@ export function Input({ className, ...props }: ComponentProps<"input">) {
     <input
       className={cn(
         "h-9 w-full rounded-md border bg-card px-3 text-sm text-foreground transition-ui",
-        "placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
+        "placeholder:text-muted-foreground focus-visible:border-ring/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/10 disabled:cursor-not-allowed disabled:opacity-50",
         "aria-invalid:border-destructive",
         className,
       )}
@@ -67,8 +67,8 @@ export function ListSkeleton({ rows = 5 }: { rows?: number }) {
 // 空数据状态，带引导。
 export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-2 px-4 py-12 text-center">
-      <Inbox className="size-8 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+    <div className="flex flex-col items-center gap-3 px-5 py-16 text-center">
+      <span className="empty-icon"><Inbox className="size-6" strokeWidth={1.5} aria-hidden="true" /></span>
       <p className="text-base">{title}</p>
       {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
       {action}
@@ -80,8 +80,8 @@ export function EmptyState({ title, hint, action }: { title: string; hint?: stri
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const unavailable = isUnavailable(error)
   return (
-    <div role="alert" className="flex flex-col items-center gap-2 px-4 py-12 text-center">
-      <AlertTriangle className="size-8 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+    <div role="alert" className="flex flex-col items-center gap-3 px-5 py-16 text-center">
+      <span className="empty-icon"><AlertTriangle className="size-6" strokeWidth={1.5} aria-hidden="true" /></span>
       <p className="text-base">{unavailable ? "后端接口暂未接通" : "加载失败"}</p>
       <p className="max-w-md break-words text-sm text-muted-foreground">{errorMessage(error)}</p>
       {onRetry && <Button variant="outline" size="sm" onClick={onRetry}><RefreshCw />重试</Button>}

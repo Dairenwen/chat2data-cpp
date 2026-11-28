@@ -1,0 +1,99 @@
+// Excel 与 DB 共用的会话流程：选择模型、创建会话、恢复历史和发送消息。
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { ai, type ChatHistory, type SessionType } from "../api/ai"
+import { errorMessage } from "../api/client"
+import type { StreamParams } from "../api/stream"
+import { useHashRoute } from "../lib/router"
+import { toast } from "../store/toast"
+import { type ChatMessage, useChat } from "./useChat"
+import { useModels } from "./useModels"
+
+type Options = {
+  type: SessionType
+  onReset?: () => void
+  onHistory?: (history: ChatHistory) => void
+}
+
+export function useAssistantSession(options: Options) {
+  const { query } = useHashRoute()
+  const newKey = query.get("new")
+  const openId = query.get("open")
+  const queryClient = useQueryClient()
+  const models = useModels()
+  const chat = useChat()
+  const [sessionId, setSessionId] = useState("")
+  const [lockedName, setLockedName] = useState("")
+  const [creating, setCreating] = useState(false)
+  const [history, setHistory] = useState<{ loading: boolean; error: unknown }>({ loading: false, error: null })
+  const [historyTry, setHistoryTry] = useState(0)
+  const callbacks = useRef(options)
+  callbacks.current = options
+  const generation = useRef(0)
+  const sessions = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions })
+  const modelName = lockedName || sessions.data?.find((item) => item.chatSessionId === sessionId)?.modelName || ""
+
+  const resetSession = useCallback(() => {
+    generation.current++
+    chat.reset()
+    setSessionId("")
+    setLockedName("")
+    setCreating(false)
+    setHistory({ loading: false, error: null })
+  }, [chat.reset])
+
+  useEffect(() => {
+    resetSession()
+    const current = generation.current
+    setHistory({ loading: !!openId, error: null })
+    callbacks.current.onReset?.()
+    if (openId) {
+      ai.history(openId).then((data) => {
+        if (current !== generation.current) return
+        const messages: ChatMessage[] = data.messageList
+          .filter((item) => ["user", "assistant"].includes(item.role.toLowerCase()))
+          .map((item) => ({ id: item.id, role: item.role.toLowerCase() as ChatMessage["role"], content: item.content }))
+        chat.reset(messages)
+        setSessionId(openId)
+        callbacks.current.onHistory?.(data)
+        setHistory({ loading: false, error: null })
+      }).catch((error) => {
+        if (current === generation.current) setHistory({ loading: false, error })
+      })
+    }
+    // 页面跳转使旧请求失效，历史加载和新建会话共用这一代次。
+    return () => { generation.current++ }
+  }, [newKey, openId, historyTry, chat.reset, resetSession])
+
+  const createSession = useCallback(async () => {
+    if (!models.modelId || creating) return
+    const current = generation.current
+    setCreating(true)
+    try {
+      const created = await ai.createSession(models.modelId, options.type)
+      if (current !== generation.current) return
+      chat.reset()
+      setSessionId(created.chatSessionId)
+      setLockedName(created.modelName)
+      void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
+      return created.chatSessionId
+    } catch (error) {
+      if (current === generation.current) toast.error(errorMessage(error))
+    } finally {
+      if (current === generation.current) setCreating(false)
+    }
+  }, [models.modelId, creating, options.type, queryClient, chat.reset])
+
+  function send(text: string, context: Omit<StreamParams, "message" | "chatSessionId"> = {}) {
+    if (!sessionId || chat.streaming) return
+    chat.send(text, { ...context, chatSessionId: sessionId }, modelName)
+    void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
+  }
+
+  return {
+    chat, models, sessionId, modelName, creating, createSession, resetSession, send, history,
+    retryHistory: () => setHistoryTry((value) => value + 1),
+  }
+}
+
+export type AssistantSession = ReturnType<typeof useAssistantSession>

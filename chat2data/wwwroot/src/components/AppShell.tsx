@@ -1,11 +1,12 @@
 // 应用外壳：可折叠侧栏、五项导航、最近会话、用户菜单；移动端侧栏收成抽屉。
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu"
+import * as Dialog from "@radix-ui/react-dialog"
 import { useQuery } from "@tanstack/react-query"
 import {
   Database, FileSpreadsheet, FolderOpen, History, LogOut, Menu, Monitor, Moon,
   PanelLeftClose, PanelLeftOpen, Plus, Sun, UserRound, X,
 } from "lucide-react"
-import { type ReactNode, useMemo, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useState } from "react"
 import { ai } from "../api/ai"
 import { type UserInfo } from "../api/users"
 import { dateGroup, dateGroups } from "../lib/utils"
@@ -14,6 +15,7 @@ import { type Route, navigate } from "../lib/router"
 import { type Theme, useApp } from "../store/app"
 import { Brand } from "./Brand"
 import { Button } from "./ui"
+import { useMediaQuery } from "../hooks/useMediaQuery"
 
 const navItems: { route: Route; label: string; icon: typeof Database }[] = [
   { route: "excel", label: "智能 Excel 助手", icon: FileSpreadsheet },
@@ -29,7 +31,7 @@ const themeItems: { value: Theme; label: string; icon: typeof Sun }[] = [
   { value: "system", label: "跟随系统", icon: Monitor },
 ]
 
-const menuItem = "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-accent"
+const menuItem = "flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-accent"
 
 export function Avatar({ nickname, className }: { nickname: string; className?: string }) {
   return (
@@ -58,7 +60,7 @@ function UserMenu({ user, collapsed, onLogout }: { user: UserInfo; collapsed: bo
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content side="top" align="start" sideOffset={6} className="z-50 w-52 rounded-md border bg-popover p-1 shadow-float">
+      <DropdownMenu.Content side="top" align="start" sideOffset={8} className="z-50 w-56 rounded-xl border bg-popover p-1.5 shadow-float">
           <DropdownMenu.Item className={menuItem} onSelect={() => navigate("profile")}>
             <UserRound className="size-4" strokeWidth={1.5} />个人中心
           </DropdownMenu.Item>
@@ -131,10 +133,12 @@ type Props = { route: Route; user: UserInfo; onLogout: () => void; children: Rea
 export function AppShell({ route, user, onLogout, children }: Props) {
   const { sidebarCollapsed, toggleSidebar } = useApp()
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const desktop = useMediaQuery("(min-width: 768px)")
+  useEffect(() => { if (desktop) setDrawerOpen(false) }, [desktop])
 
   // 抽屉始终展开显示；桌面端按折叠状态显示图标态。
   const sidebar = (collapsed: boolean, closeDrawer: () => void) => (
-    <div className="flex h-full flex-col gap-3 p-3">
+    <div className="flex h-full flex-col gap-4 p-3">
       <div className={cn("flex items-center", collapsed ? "justify-center" : "justify-between")}>
         {!collapsed && <Brand />}
         <Button
@@ -154,7 +158,7 @@ export function AppShell({ route, user, onLogout, children }: Props) {
         variant="outline"
         aria-label="新建会话"
         title="新建会话"
-        className={collapsed ? "px-0" : "justify-start"}
+        className={cn("h-10 border-transparent bg-background/70 shadow-sm", collapsed ? "px-0" : "justify-start")}
         onClick={() => { navigate(route === "db" ? "db" : "excel", { new: String(Date.now()) }); closeDrawer() }}
       >
         <Plus />{!collapsed && "新建会话"}
@@ -170,13 +174,11 @@ export function AppShell({ route, user, onLogout, children }: Props) {
               title={label}
               onClick={() => { navigate(target); closeDrawer() }}
               className={cn(
-                "relative flex h-9 items-center gap-2 rounded-md px-2.5 text-sm transition-ui hover:bg-accent",
+                "nav-link transition-ui",
                 collapsed && "justify-center px-0",
-                active && "bg-accent",
               )}
             >
-              {active && <span aria-hidden="true" className="absolute inset-y-1.5 left-0 w-0.5 bg-forest" />}
-              <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+              <Icon className="size-4 shrink-0" strokeWidth={1.5} />
               {!collapsed && label}
             </button>
           )
@@ -184,7 +186,7 @@ export function AppShell({ route, user, onLogout, children }: Props) {
       </nav>
       {!collapsed && (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <p className="px-2 pb-2 text-xs text-muted-foreground">最近会话</p>
+          <p className="px-3 pb-3 pt-1 text-xs text-muted-foreground">最近会话</p>
           <RecentSessions onPick={closeDrawer} />
         </div>
       )}
@@ -197,26 +199,29 @@ export function AppShell({ route, user, onLogout, children }: Props) {
     <div className="flex h-dvh overflow-hidden bg-background">
       <aside
         aria-label="侧栏"
-        className={cn("hidden shrink-0 border-r border-sidebar-border bg-sidebar md:block", sidebarCollapsed ? "w-14" : "w-64")}
+        className={cn("app-sidebar hidden shrink-0 border-r border-sidebar-border bg-sidebar md:block", sidebarCollapsed ? "w-16" : "w-60")}
       >
         {sidebar(sidebarCollapsed, () => {})}
       </aside>
 
-      {drawerOpen && (
-        <div className="fixed inset-0 z-40 md:hidden">
-          <button aria-label="关闭导航" className="absolute inset-0 bg-foreground/30" onClick={() => setDrawerOpen(false)} />
-          <aside aria-label="侧栏" className="absolute inset-y-0 left-0 w-72 max-w-[85vw] border-r border-sidebar-border bg-sidebar">
+      <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 animate-[fade-in_180ms_ease-out] bg-black/30 backdrop-blur-xs md:hidden" />
+          <Dialog.Content aria-describedby={undefined} className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] animate-[drawer-enter_180ms_ease-out] border-r border-sidebar-border bg-sidebar md:hidden">
+            <Dialog.Title className="sr-only">导航</Dialog.Title>
+            <aside aria-label="侧栏" className="h-full">
             {sidebar(false, () => setDrawerOpen(false))}
-          </aside>
-        </div>
-      )}
+            </aside>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-[52px] shrink-0 items-center gap-2 border-b px-3 md:hidden">
           <Button variant="ghost" size="icon" aria-label="打开导航" onClick={() => setDrawerOpen(true)}><Menu /></Button>
           <Brand />
         </header>
-        <main className="min-h-0 flex-1 overflow-hidden">{children}</main>
+        <main className="min-h-0 flex-1 overflow-hidden"><div key={route} className="h-full">{children}</div></main>
       </div>
     </div>
   )

@@ -306,7 +306,7 @@ export function AuthPage({ onLogin, notice }: Props) {
           </p>
         </div>
       </section>
-      <aside className="hidden items-center justify-center border-l bg-card p-12 lg:flex">
+      <aside className="hidden items-center justify-center overflow-hidden border-l bg-card p-6 lg:flex xl:p-10">
         <AuthShowcase />
       </aside>
     </main>

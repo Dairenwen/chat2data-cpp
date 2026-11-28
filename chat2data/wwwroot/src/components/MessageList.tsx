@@ -1,10 +1,11 @@
-// 消息列表：助手回答平铺不加气泡，用户消息 Bone 底 + 细线。
+// 消息列表：用户消息使用圆角气泡，助手回答保留完整阅读宽度。
 // 自动滚到底部；用户上滑后不再强制拉回，出现“回到底部”按钮。
 import { ArrowDown, Check, Copy, RefreshCw } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { isUnavailable } from "../api/client"
 import type { ChatMessage } from "../hooks/useChat"
 import { toast } from "../store/toast"
+import { copyText } from "../lib/utils"
 import { Markdown } from "./Markdown"
 import { Button } from "./ui"
 
@@ -12,7 +13,7 @@ function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false)
   async function copy() {
     try {
-      await navigator.clipboard.writeText(text)
+      await copyText(text)
       setDone(true)
       setTimeout(() => setDone(false), 1500)
     } catch {
@@ -54,21 +55,21 @@ export function MessageList({ messages, streaming, onRetry }: Props) {
   const last = messages.length - 1
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={box} onScroll={onScroll} className="h-full overflow-y-auto px-4 py-6" role="log" aria-live="polite" aria-label="对话消息">
-        <div className="mx-auto grid max-w-3xl gap-6">
+      <div ref={box} onScroll={onScroll} className="h-full overflow-y-auto px-5 py-8" role="log" aria-live="polite" aria-label="对话消息">
+        <div className="mx-auto grid max-w-3xl gap-8">
           {messages.map((message, i) =>
             message.role === "user" ? (
-              <div key={message.id} className="ml-auto max-w-[85%] whitespace-pre-wrap break-words rounded-md border bg-card px-3 py-2 text-sm">
+              <div key={message.id} className="ml-auto max-w-[85%] animate-[enter_180ms_ease-out] whitespace-pre-wrap break-words rounded-2xl bg-secondary/65 px-4 py-3 text-sm leading-7">
                 {message.content}
               </div>
             ) : (
-              <article key={message.id} className="grid gap-2">
+              <article key={message.id} className="grid min-w-0 animate-[enter_180ms_ease-out] gap-3">
                 {message.modelName && <p className="text-xs text-muted-foreground">{message.modelName}</p>}
                 {message.content ? <Markdown>{message.content}</Markdown> : (
-                  streaming && i === last && !message.error && <p className="text-sm text-muted-foreground" role="status">正在生成…</p>
+                  streaming && i === last && !message.error && <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><span className="size-2 animate-pulse rounded-full bg-verdant" />正在生成…</p>
                 )}
-                {message.incomplete && (
-                  <p className="text-xs text-muted-foreground">回答未完成。前端停止接收不代表后端已停止生成。</p>
+                {message.incomplete && !message.error && (
+                  <p className="text-xs text-muted-foreground">已停止接收</p>
                 )}
                 {message.error && (
                   <p role="alert" className="text-sm text-destructive">

@@ -1,21 +1,18 @@
 // 智能 Excel 助手：聊天 + 文件预览 + 结果分析。
 // 流程：选模型 → 新建会话（模型锁定）→ 上传 Excel 并关联会话 → 预览 → 提问。未上传文件时按普通聊天处理。
-import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useRef, useState } from "react"
-import { ai, sessionTypes } from "../api/ai"
+import { useQuery } from "@tanstack/react-query"
+import { useEffect, useRef, useState } from "react"
+import { sessionTypes } from "../api/ai"
 import { errorMessage } from "../api/client"
 import { files } from "../api/files"
 import type { ExcelPreview } from "../api/files"
 import { AnalysisPanel } from "../components/AnalysisPanel"
+import { AssistantChat } from "../components/AssistantChat"
+import { useAssistantSession } from "../hooks/useAssistantSession"
 import { AssistantWorkbench } from "../components/AssistantWorkbench"
-import { Composer } from "../components/Composer"
-import { MessageList } from "../components/MessageList"
-import { ModelSelect } from "../components/ModelSelect"
 import { SheetPreview } from "../components/SheetPreview"
 import { UploadPanel } from "../components/UploadPanel"
 import { Button, EmptyState, ErrorState, ListSkeleton } from "../components/ui"
-import { type ChatMessage, useChat } from "../hooks/useChat"
-import { useModels } from "../hooks/useModels"
 import { type UploadResult, useUpload } from "../hooks/useUpload"
 import { excelExt } from "../lib/constants"
 import { useHashRoute } from "../lib/router"
@@ -57,54 +54,38 @@ function FilePicker({ onPick, onCancel }: { onPick: (fileId: string) => void; on
 
 export function ExcelPage() {
   const { query } = useHashRoute()
-  const newKey = query.get("new")
-  const openId = query.get("open")
   const fileParam = query.get("file")
-  const queryClient = useQueryClient()
-  const models = useModels()
-  const chat = useChat()
   const picker = useRef<HTMLInputElement>(null)
 
-  const [chatSessionId, setChatSessionId] = useState("")
-  const [lockedName, setLockedName] = useState("")
   const [fileId, setFileId] = useState("")
   const [preview, setPreview] = useState<ExcelPreview>()
   const [tab, setTab] = useState<"data" | "analysis">("data")
-  const [creating, setCreating] = useState(false)
   const [replacing, setReplacing] = useState(false)
   const [picking, setPicking] = useState(false)
-  const [history, setHistory] = useState<{ loading: boolean; error: unknown }>({ loading: false, error: null })
-  const [historyTry, setHistoryTry] = useState(0)
-
-  // 上传回调需要保持稳定引用，通过 ref 读取最新的聊天会话。
-  const sessionRef = useRef("")
-  sessionRef.current = chatSessionId
-  const onReady = useCallback(({ fileId: id, preview: data }: UploadResult) => {
+  const upload = useUpload(async ({ fileId: id, preview: data }: UploadResult, _file, signal) => {
+    await files.mapChat(id, assistant.sessionId, signal)
+    if (signal.aborted) return
     setFileId(id)
     setPreview(data)
     setReplacing(false)
     setTab("data")
-    files.mapChat(id, sessionRef.current).catch((failure) => toast.error(errorMessage(failure)))
-  }, [])
-  const upload = useUpload(onReady)
-
-  const sessions = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions })
-  const modelName = lockedName || sessions.data?.find((item) => item.chatSessionId === chatSessionId)?.modelName || ""
-
-  // 新建会话入口（侧栏）：清空消息区、结果分析区和当前文件。
-  useEffect(() => {
-    if (!newKey) return
-    chat.reset()
-    upload.reset()
-    setChatSessionId("")
-    setLockedName("")
-    setFileId("")
-    setPreview(undefined)
-    setReplacing(false)
-    setPicking(false)
-    setTab("data")
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newKey])
+  })
+  const assistant = useAssistantSession({
+    type: sessionTypes.excel,
+    onReset: () => {
+      upload.reset()
+      setFileId("")
+      setPreview(undefined)
+      setReplacing(false)
+      setPicking(false)
+      setTab("data")
+    },
+    onHistory: (data) => {
+      setFileId(data.fileId ?? "")
+      setPreview(undefined)
+    },
+  })
+  const { sessionId: chatSessionId } = assistant
 
   // 从我的文件打开：展示该文件数据。
   useEffect(() => {
@@ -113,43 +94,13 @@ export function ExcelPage() {
     setPreview(undefined)
   }, [fileParam])
 
-  // 从历史会话打开：加载历史消息和关联文件。
-  useEffect(() => {
-    if (!openId) return
-    let cancelled = false
-    setHistory({ loading: true, error: null })
-    ai.history(openId).then((data) => {
-      if (cancelled) return
-      const list: ChatMessage[] = (data.messageList ?? [])
-        .map((item) => ({ ...item, role: item.role.toLowerCase() }))
-        .filter((item) => item.role === "user" || item.role === "assistant")
-        .map((item) => ({ id: item.id, role: item.role as "user" | "assistant", content: item.content }))
-      chat.reset(list)
-      setChatSessionId(openId)
-      setLockedName("")
-      setFileId(data.fileId ?? "")
-      setPreview(undefined)
-      setHistory({ loading: false, error: null })
-    }).catch((failure) => {
-      if (!cancelled) setHistory({ loading: false, error: failure })
-    })
-    return () => { cancelled = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openId, historyTry])
-
   async function createSession() {
-    if (!models.modelId) return
-    setCreating(true)
+    const id = await assistant.createSession()
+    if (!id || !fileId) return
     try {
-      const created = await ai.createSession(models.modelId, sessionTypes.excel)
-      setChatSessionId(created.chatSessionId)
-      setLockedName(created.modelName)
-      void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
-      if (fileId) await files.mapChat(fileId, created.chatSessionId)
+      await files.mapChat(fileId, id)
     } catch (failure) {
       toast.error(errorMessage(failure))
-    } finally {
-      setCreating(false)
     }
   }
 
@@ -163,12 +114,6 @@ export function ExcelPage() {
     } catch (failure) {
       toast.error(errorMessage(failure))
     }
-  }
-
-  function send(text: string) {
-    // 未上传文件时不带 fileId，按普通模型聊天处理。
-    chat.send(text, { chatSessionId, fileId: fileId || undefined }, modelName)
-    void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
   }
 
   const noSession = chatSessionId ? undefined : "请先新建会话"
@@ -213,51 +158,19 @@ export function ExcelPage() {
         )}
         <Button variant="outline" size="sm" disabled={!chatSessionId} title={noSession} onClick={() => setReplacing(true)}>更换文件</Button>
       </div>
-      <div className="min-h-0 flex-1"><SheetPreview fileId={fileId} initial={info} /></div>
+      <div className="min-h-0 flex-1"><SheetPreview key={fileId} fileId={fileId} initial={info} /></div>
     </div>
   )
 
   const chatArea = (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {history.loading ? (
-        <div className="p-4"><ListSkeleton rows={4} /></div>
-      ) : history.error ? (
-        <ErrorState error={history.error} onRetry={() => setHistoryTry(historyTry + 1)} />
-      ) : !chatSessionId ? (
-        <div className="grid flex-1 place-content-center justify-items-center gap-3 p-6 text-center">
-          <p className="text-2xl">智能 Excel 助手</p>
-          <p className="text-sm text-muted-foreground">先选择模型并新建会话，再上传 Excel 提问；也可以直接和模型聊天。</p>
-          <Button disabled={creating || !models.modelId} onClick={() => void createSession()}>
-            {creating ? "创建中…" : "新建会话"}
-          </Button>
-        </div>
-      ) : (
-        <>
-          {!chat.messages.length && (
-            <p className="px-4 pt-4 text-center text-sm text-muted-foreground">会话已创建。上传 Excel 后针对文件分析，不上传则按普通聊天处理。</p>
-          )}
-          <MessageList messages={chat.messages} streaming={chat.streaming} onRetry={chat.retry} />
-        </>
-      )}
-      <Composer
-        streaming={chat.streaming}
+    <>
+      <AssistantChat
+        assistant={assistant}
+        kind="excel"
         busy={upload.active}
-        disabled={!chatSessionId}
-        placeholder={chatSessionId ? undefined : "请先新建会话"}
-        onSend={send}
-        onStop={chat.stop}
+        onCreate={() => void createSession()}
+        onSend={(text) => assistant.send(text, { fileId: fileId || undefined })}
         onAttach={() => picker.current?.click()}
-        attachDisabledReason={noSession}
-        footer={
-          <ModelSelect
-            models={models.models}
-            loading={models.loading}
-            error={models.error}
-            value={models.modelId}
-            onChange={models.setModelId}
-            lockedName={chatSessionId ? modelName || "已锁定" : undefined}
-          />
-        }
       />
       <input
         ref={picker}
@@ -273,7 +186,7 @@ export function ExcelPage() {
           void upload.start(file)
         }}
       />
-    </div>
+    </>
   )
 
   return (

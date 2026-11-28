@@ -248,7 +248,7 @@ namespace
         EXPECT_LE(body["timestamp"].asInt64(), after + 1);
     }
 
-    TEST_F(GatewayHttpTest, FileDatabaseAndAiRoutesHavePlaceholders)
+    TEST_F(GatewayHttpTest, UnimplementedFileDatabaseAndAiRoutesHavePlaceholders)
     {
         // 占位路由应明确返回未接通状态，并关联 JSON 或查询参数中的请求 ID。
         struct Route
@@ -257,7 +257,7 @@ namespace
             const char *path;
         };
         const Route routes[] = {
-            {"POST", "/api/file/upload/info"}, {"GET", "/api/file/info"}, {"POST", "/api/file/upload"}, {"GET", "/api/file/download"}, {"DELETE", "/api/file/test-file"}, {"POST", "/api/file/preview"}, {"POST", "/api/file/list"}, {"POST", "/api/file/chat/map"}, {"POST", "/api/file/sqlite/upload"}, {"POST", "/api/db/connect"}, {"GET", "/api/db/tables"}, {"POST", "/api/db/disconnect"}, {"POST", "/api/db/table/data"}, {"POST", "/api/db/connection/status"}, {"POST", "/api/ai/models"}, {"POST", "/api/ai/session/create"}, {"POST", "/api/ai/chatSessionLists"}, {"POST", "/api/ai/history"}, {"POST", "/api/ai/delete"}, {"POST", "/api/ai/sendStreamMessage"}};
+            {"POST", "/api/file/upload"}, {"DELETE", "/api/file/test-file"}, {"POST", "/api/file/preview"}, {"POST", "/api/file/chat/map"}, {"POST", "/api/db/connect"}, {"GET", "/api/db/tables"}, {"POST", "/api/db/disconnect"}, {"POST", "/api/db/table/data"}, {"POST", "/api/db/connection/status"}, {"POST", "/api/ai/models"}, {"POST", "/api/ai/session/create"}, {"POST", "/api/ai/chatSessionLists"}, {"POST", "/api/ai/history"}, {"POST", "/api/ai/delete"}, {"POST", "/api/ai/sendStreamMessage"}};
         httplib::Client client("127.0.0.1", _port);
         client.set_connection_timeout(1, 0);
         client.set_read_timeout(2, 0);
@@ -267,7 +267,7 @@ namespace
             const std::string method(route.method);
             const std::string path(route.path);
             const auto query_path = path + "?requestId=placeholder-query";
-            const bool is_upload = path == "/api/file/upload" || path == "/api/file/sqlite/upload";
+            const bool is_upload = path == "/api/file/upload";
             const bool is_json = method == "POST" && !is_upload;
             const auto response = is_json              ? client.Post(path, R"({"requestId":"placeholder-json"})", "application/json")
                                   : is_upload          ? client.Post(query_path, "file data", "application/octet-stream")

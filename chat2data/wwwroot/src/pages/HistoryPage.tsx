@@ -3,10 +3,11 @@
 import * as Dialog from "@radix-ui/react-dialog"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Search, Trash2 } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ai, sessionTypes } from "../api/ai"
 import type { ChatSession } from "../api/ai"
 import { errorMessage } from "../api/client"
+import { PageLayout } from "../components/PageLayout"
 import { Badge, Button, EmptyState, ErrorState, Input, ListSkeleton } from "../components/ui"
 import { type Route, navigate, useHashRoute } from "../lib/router"
 import { dateGroup, dateGroups, formatDateTime } from "../lib/utils"
@@ -21,6 +22,9 @@ export function HistoryPage() {
   const [search, setSearch] = useState("")
   const [removing, setRemoving] = useState<ChatSession | null>(null)
   const [opening, setOpening] = useState("")
+  const openingRequest = useRef(0)
+  // 离开页面后使正在读取的历史失效，避免旧响应再次触发跳转。
+  useEffect(() => () => { openingRequest.current++ }, [])
   // 已读取到的会话类型，用于徽标展示。
   const [types, setTypes] = useState<Record<string, string>>({})
 
@@ -37,17 +41,19 @@ export function HistoryPage() {
   })
 
   async function open(chatSessionId: string) {
+    const current = ++openingRequest.current
     setOpening(chatSessionId)
     try {
       const data = await ai.history(chatSessionId)
+      if (current !== openingRequest.current) return
       const type = (data.sessionType ?? "").toLowerCase()
       setTypes((current) => ({ ...current, [chatSessionId]: type }))
       const target: Route = type === sessionTypes.db ? "db" : "excel"
       navigate(target, { open: chatSessionId })
     } catch (failure) {
-      toast.error(errorMessage(failure))
+      if (current === openingRequest.current) toast.error(errorMessage(failure))
     } finally {
-      setOpening("")
+      if (current === openingRequest.current) setOpening("")
     }
   }
 
@@ -68,10 +74,8 @@ export function HistoryPage() {
   }, [list.data, search])
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto grid max-w-3xl gap-4 p-4 sm:p-6">
-        <h1 className="text-2xl">历史会话</h1>
-        <div className="relative">
+    <PageLayout title="历史会话" className="grid gap-6">
+        <div className="relative max-w-lg">
           <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" aria-hidden="true" />
           <Input aria-label="搜索会话" placeholder="搜索会话标题" className="pl-8" value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>
@@ -90,11 +94,11 @@ export function HistoryPage() {
               const title = (item.title || item.firstUserMessageContent || "新会话").slice(0, 20)
               const type = types[item.chatSessionId]
               return (
-                <div key={item.chatSessionId} className="group relative rounded-md border transition-ui hover:bg-card">
+                <div key={item.chatSessionId} className="group relative rounded-xl transition-ui hover:bg-card">
                   <button
                     disabled={opening === item.chatSessionId}
                     onClick={() => void open(item.chatSessionId)}
-                    className="grid w-full gap-1 px-3 py-2 pr-12 text-left"
+                    className="grid w-full gap-1 px-4 py-4 pr-14 text-left"
                   >
                     <span className="flex items-center gap-2">
                       <span className="min-w-0 truncate text-sm" title={title}>{title}</span>
@@ -111,7 +115,7 @@ export function HistoryPage() {
                     size="icon"
                     aria-label={`删除会话 ${title}`}
                     title="删除"
-                    className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                    className="absolute top-1/2 right-1 -translate-y-1/2 opacity-100 md:opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
                     onClick={() => setRemoving(item)}
                   >
                     <Trash2 />
@@ -121,7 +125,6 @@ export function HistoryPage() {
             })}
           </section>
         ))}
-      </div>
 
       <Dialog.Root open={!!removing} onOpenChange={(value) => { if (!value && !remove.isPending) setRemoving(null) }}>
         <Dialog.Portal>
@@ -138,6 +141,6 @@ export function HistoryPage() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-    </div>
+    </PageLayout>
   )
 }

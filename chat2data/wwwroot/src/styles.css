@@ -4,7 +4,7 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --radius: 4px;
+  --radius: 10px;
   --background: #f7f7f4;
   --foreground: #26251e;
   --card: #f2f1ed;
@@ -31,7 +31,7 @@
   --chart-3: #c08532;
   --chart-4: #f54e00;
   --chart-5: #cf2d56;
-  --sidebar: #f7f7f4;
+  --sidebar: #eeede7;
   --sidebar-border: color-mix(in oklab, #26251e 10%, transparent);
 }
 
@@ -61,21 +61,21 @@
   --chart-3: #d49a45;
   --chart-4: #ff6a2b;
   --chart-5: #e0486d;
-  --sidebar: #1a1915;
+  --sidebar: #161510;
   --sidebar-border: color-mix(in oklab, #efede6 12%, transparent);
 }
 
 @theme inline {
   --font-sans: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  /* 统一 4px 圆角，弹窗使用 rounded-dialog（8px）。 */
+  /* 控件、面板和弹层分层设置圆角，主题颜色沿用项目原有色值。 */
   --radius-xs: 2px;
   --radius-sm: var(--radius);
   --radius-md: var(--radius);
-  --radius-lg: var(--radius);
-  --radius-xl: var(--radius);
-  --radius-2xl: var(--radius);
-  --radius-dialog: 8px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-2xl: 24px;
+  --radius-dialog: 20px;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -109,15 +109,54 @@
 }
 
 @theme {
-  --shadow-float: 0 0 1rem #00000005, 0 0 0.5rem #00000002;
+  --shadow-float: 0 8px 28px #0000000a, 0 1px 4px #00000006;
   --shadow-demo: 0 28px 70px rgba(0, 0, 0, 0.14), 0 14px 32px rgba(0, 0, 0, 0.1);
 }
 
-/* 只过渡颜色和背景，时长 150ms。 */
+/* 常用控件统一过渡颜色、阴影和按压位移。 */
 @utility transition-ui {
-  transition-property: color, background-color, border-color, text-decoration-color;
-  transition-duration: 150ms;
+  transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+  transition-duration: 180ms;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 页面切换使用短距离入场，侧栏和浮层遵守同一套动效时长。 */
+@keyframes enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes drawer-enter {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@layer components {
+  .page-shell { height: 100%; overflow-y: auto; animation: enter 220ms ease-out both; }
+  .page-header { display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px; border-bottom: 1px solid var(--border); }
+  .page-header h1 { font-size: 16px; font-weight: 500; }
+  .page-body { width: 100%; max-width: 1280px; margin-inline: auto; padding: 28px; }
+  .surface { border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
+  .segmented { display: flex; width: fit-content; gap: 4px; padding: 4px; border-radius: 12px; background: var(--card); }
+  .segmented button { border-radius: 8px; transition: background-color 180ms, box-shadow 180ms; }
+  .segmented button[aria-pressed="true"], .segmented button[aria-selected="true"] { background: var(--background); box-shadow: 0 1px 5px #0000000a; }
+  .nav-link { position: relative; display: flex; height: 38px; align-items: center; gap: 10px; border-radius: 9px; padding: 0 12px; font-size: 14px; color: var(--muted-foreground); }
+  .nav-link:hover { color: var(--foreground); background: var(--accent); }
+  .nav-link[aria-current="page"] { color: var(--foreground); background: var(--accent); }
+  .nav-link[aria-current="page"] svg { color: var(--verdant); }
+  .app-sidebar { transition: width 220ms cubic-bezier(.2,.8,.2,1); }
+  .workspace-pane { border: 1px solid var(--border); border-radius: 16px; background: var(--background); overflow: hidden; }
+  .composer { border: 1px solid var(--border); border-radius: 24px; background: var(--card); box-shadow: 0 4px 20px #00000005; }
+  .composer:focus-within { border-color: color-mix(in oklab, var(--foreground) 26%, transparent); box-shadow: 0 4px 24px #00000009; }
+  .empty-icon { display: grid; width: 52px; height: 52px; place-items: center; border-radius: 16px; background: var(--card); color: var(--muted-foreground); }
+  [data-radix-popper-content-wrapper] { z-index: 60 !important; }
+  [role="menu"], [role="listbox"], [role="dialog"] { animation: enter 160ms ease-out both; }
+  @media (max-width: 639px) {
+    .page-header { min-height: 56px; padding: 12px 16px; }
+    .page-body { padding: 20px 16px; }
+  }
 }
 
 @layer base {

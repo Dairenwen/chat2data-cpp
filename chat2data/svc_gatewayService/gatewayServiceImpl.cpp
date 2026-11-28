@@ -1,5 +1,6 @@
 #include "gatewayServiceImpl.hpp"
 #include "errorHandler.hpp"
+#include "fileService.pb.h"
 #include "userService.pb.h"
 #include "utils.hpp"
 
@@ -11,9 +12,11 @@
 
 #include <chrono>
 #include <string>
+#include <string_view>
 #include <utility>
 
 DECLARE_string(user_service);
+DECLARE_string(file_service);
 DECLARE_int32(get_code_rpc_timeout_ms);
 
 namespace chat2data
@@ -21,12 +24,12 @@ namespace chat2data
     namespace
     {
         using chat2Data::ErrorCode;
+        using chat2Data::FileService_Stub;
         using chat2Data::UserService_Stub;
         using chat2Data::Utils;
 
         // 将 RPC 调用结果封装为 HTTP 响应，若 result 为空则不返回 result 字段
-        void Reply(httplib::Response &response, int status, const std::string &request_id,
-                   int code, const std::string &message, const Json::Value &result = {})
+        void Reply(httplib::Response &response, int status, const std::string &request_id, int code, const std::string &message, const Json::Value &result = {})
         {
             Json::Value body(Json::objectValue);
             body["requestId"] = request_id;
@@ -77,9 +80,8 @@ namespace chat2data
             return false;
         }
 
-        // 受保护的接口先校验会话，再用同一个信道发起业务调用。
-        bool AuthorizeUser(UserService_Stub &stub, const std::string &request_id,
-                           const std::string &session_id, httplib::Response &response)
+        // 由用户服务校验会话，跨服务转发时使用校验结果中的用户 ID。
+        bool AuthorizeUser(UserService_Stub &stub, const std::string &request_id, const std::string &session_id, httplib::Response &response, std::string *user_id = nullptr)
         {
             chat2Data::IsSessionValidRequest request;
             request.set_request_id(request_id);
@@ -98,6 +100,15 @@ namespace chat2data
             {
                 ReplyError(response, 401, request_id, ErrorCode::USER_SESSION_NOT_FOUND);
                 return false;
+            }
+            if (user_id)
+            {
+                if (auth.user_id().empty())
+                {
+                    ReplyError(response, 502, request_id, ErrorCode::GATEWAY_USER_RPC_FAILED);
+                    return false;
+                }
+                *user_id = auth.user_id();
             }
             return true;
         }
@@ -150,6 +161,137 @@ namespace chat2data
             if (result.error_code() == static_cast<int>(ErrorCode::SUCCESS) && make_result)
                 data = make_result(result);
             Reply(response, 200, request_id, result.error_code(), result.error_msg(), data);
+        }
+
+        template <typename Request, typename Response>
+        using FileMethod = void (FileService_Stub::*)(google::protobuf::RpcController *, const Request *, Response *, google::protobuf::Closure *);
+
+        // 先由用户服务校验会话，再用返回的用户 ID 调用文件服务。
+        template <typename Request, typename Response>
+        bool CallFile(SvcChannels &channels, httplib::Response &http_response, Request &request, bool has_fields, FileMethod<Request, Response> method, Response &result, brpc::Controller &controller, std::string_view attachment = {})
+        {
+            const auto &request_id = request.request_id();
+            if (request_id.empty() || request.session_id().empty() || !has_fields)
+            {
+                ReplyError(http_response, 400, request_id, ErrorCode::FILE_INVALID_INPUT);
+                return false;
+            }
+            // 获取用户服务信道，若不存在则返回 503 错误
+            const auto user_channel = channels.getNode(FLAGS_user_service);
+            if (!user_channel)
+            {
+                ReplyError(http_response, 503, request_id, ErrorCode::GATEWAY_USER_RPC_FAILED);
+                return false;
+            }
+            UserService_Stub user(user_channel.get());
+            std::string user_id;
+            // 若会话无效则返回 401 错误
+            if (!AuthorizeUser(user, request_id, request.session_id(), http_response, &user_id))
+                return false;
+            request.set_user_id(std::move(user_id));
+            // 获取文件服务信道，若不存在则返回 503 错误
+            const auto file_channel = channels.getNode(FLAGS_file_service);
+            if (!file_channel)
+            {
+                ReplyError(http_response, 503, request_id, ErrorCode::GATEWAY_FILE_RPC_FAILED);
+                return false;
+            }
+
+            FileService_Stub files(file_channel.get());
+            // 上传等写操作由调用方决定重试，网关不进行重试
+            controller.set_max_retry(0);
+            if (!attachment.empty() && controller.request_attachment().append(attachment.data(), attachment.size()) != 0)
+            {
+                ReplyError(http_response, 500, request_id, ErrorCode::GATEWAY_FILE_RPC_FAILED);
+                return false;
+            }
+            (files.*method)(&controller, &request, &result, nullptr);
+            if (controller.Failed() || result.request_id() != request_id)
+            {
+                WRN("调用文件 RPC 失败，请求 ID {}，RPC 错误码 {}", request_id, controller.ErrorCode());
+                ReplyError(http_response, 502, request_id, ErrorCode::GATEWAY_FILE_RPC_FAILED);
+                return false;
+            }
+            if (result.error_code() != static_cast<int>(ErrorCode::SUCCESS))
+            {
+                Reply(http_response, 200, request_id, result.error_code(), result.error_msg());
+                return false;
+            }
+            return true;
+        }
+
+        // 转发文件 RPC 请求，并将成功结果转换为 JSON 返回给前端。
+        template <typename Request, typename Response>
+        void ForwardFile(SvcChannels &channels, httplib::Response &response, Request &request, bool has_fields, FileMethod<Request, Response> method, Json::Value (*make_result)(const Response &), std::string_view attachment = {})
+        {
+            Response result;
+            brpc::Controller controller;
+            if (CallFile(channels, response, request, has_fields, method, result, controller, attachment))
+                Reply(response, 200, request.request_id(), result.error_code(), result.error_msg(), make_result(result));
+        }
+
+        // 将文件登记或上传成功后返回的文件 ID 封装为 JSON 对象。
+        template <typename Response>
+        Json::Value FileIdResult(const Response &response)
+        {
+            Json::Value data(Json::objectValue);
+            data["fileId"] = response.result().file_id();
+            return data;
+        }
+
+        // 将文件 ID、名称、大小和上传时间转换为详情与列表共用的 JSON 字段。
+        template <typename Item>
+        Json::Value FileFields(const Item &item)
+        {
+            Json::Value data(Json::objectValue);
+            data["fileId"] = item.file_id();
+            data["fileName"] = item.file_name();
+            data["fileSize"] = Json::Int64(item.file_size());
+            data["uploadTime"] = Json::Int64(item.upload_time());
+            return data;
+        }
+
+        // 在文件公共字段中补充后缀，组织获取文件详情接口的响应数据。
+        Json::Value FileInfoResult(const chat2Data::GetFileInfoResponse &response)
+        {
+            auto data = FileFields(response.result());
+            data["fileExt"] = response.result().file_ext();
+            return data;
+        }
+
+        // 将当前用户的文件记录转换为 JSON 数组，组织文件列表接口的响应数据。
+        Json::Value FileListResult(const chat2Data::GetFileListResponse &response)
+        {
+            Json::Value data(Json::objectValue);
+            auto &list = data["fileList"] = Json::Value(Json::arrayValue);
+            for (const auto &file : response.result().file_list())
+                list.append(FileFields(file));
+            return data;
+        }
+
+        // 构造下载响应的 Content-Disposition 头，兼容 ASCII 文件名并保留 UTF-8 原名。
+        std::string DownloadDisposition(const std::string &filename)
+        {
+            // ASCII 文件名供旧客户端使用，filename* 保留 UTF-8 原名。
+            constexpr char hex[] = "0123456789ABCDEF";
+            std::string ascii;
+            std::string encoded;
+            for (const unsigned char ch : filename)
+            {
+                ascii += ch >= 0x20 && ch < 0x7f && ch != '"' && ch != '\\' ? static_cast<char>(ch) : '_';
+                if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+                    ch == '.' || ch == '-' || ch == '_')
+                {
+                    encoded += static_cast<char>(ch);
+                }
+                else
+                {
+                    encoded += '%';
+                    encoded += hex[ch >> 4];
+                    encoded += hex[ch & 0x0f];
+                }
+            }
+            return "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + encoded;
         }
 
         // 将会话信息封装为 JSON 对象
@@ -361,12 +503,29 @@ namespace chat2data
 
     void GatewayServiceImpl::UploadFileInfo(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        const auto &info = body["fileInfo"];
+        chat2Data::UploadFileInfoRequest rpc;
+        rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
+        rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
+        const bool has_info = info.isObject() && info["fileSize"].isInt64();
+        if (has_info)
+        {
+            auto *file = rpc.mutable_file_info();
+            file->set_file_name(Utils::ReadJsonString(info, "fileName"));
+            file->set_file_size(info["fileSize"].asInt64());
+            file->set_file_ext(Utils::ReadJsonString(info, "fileExt"));
+        }
+        ForwardFile(*_channels, response, rpc, has_info, &FileService_Stub::UploadFileInfo, FileIdResult<chat2Data::UploadFileInfoResponse>);
     }
 
     void GatewayServiceImpl::GetFileInfo(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        chat2Data::GetFileInfoRequest rpc;
+        rpc.set_request_id(request.get_param_value("requestId"));
+        rpc.set_session_id(request.get_param_value("sessionId"));
+        rpc.set_file_id(request.get_param_value("fileId"));
+        ForwardFile(*_channels, response, rpc, !rpc.file_id().empty(), &FileService_Stub::GetFileInfo, FileInfoResult);
     }
 
     void GatewayServiceImpl::UploadFile(const httplib::Request &request, httplib::Response &response)
@@ -376,7 +535,23 @@ namespace chat2data
 
     void GatewayServiceImpl::DownloadFile(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        chat2Data::DownloadFileRequest rpc;
+        rpc.set_request_id(request.get_param_value("requestId"));
+        rpc.set_session_id(request.get_param_value("sessionId"));
+        rpc.set_file_id(request.get_param_value("fileId"));
+        chat2Data::DownloadFileResponse result;
+        brpc::Controller controller;
+        if (!CallFile(*_channels, response, rpc, !rpc.file_id().empty(), &FileService_Stub::DownloadFile, result, controller))
+            return;
+        if (result.file_name().empty() || controller.response_attachment().empty())
+        {
+            ReplyError(response, 502, rpc.request_id(), ErrorCode::GATEWAY_FILE_RPC_FAILED);
+            return;
+        }
+
+        response.set_header("Content-Disposition", DownloadDisposition(result.file_name()));            // 设置下载文件名，兼容 ASCII 和 UTF-8
+        response.set_header("Cache-Control", "no-store");                                               // 禁止缓存，避免敏感文件被浏览器或中间代理缓存
+        response.set_content(controller.response_attachment().to_string(), "application/octet-stream"); // 设置 Content-Type 为二进制流
     }
 
     void GatewayServiceImpl::DeleteFile(const httplib::Request &request, httplib::Response &response)
@@ -391,7 +566,11 @@ namespace chat2data
 
     void GatewayServiceImpl::GetFileList(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::GetFileListRequest rpc;
+        rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
+        rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
+        ForwardFile(*_channels, response, rpc, true, &FileService_Stub::GetFileList, FileListResult);
     }
 
     void GatewayServiceImpl::AssociateFileWithSession(const httplib::Request &request, httplib::Response &response)
@@ -401,7 +580,21 @@ namespace chat2data
 
     void GatewayServiceImpl::UploadSQLiteFile(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        chat2Data::UploadSQLiteFileRequest rpc;
+        rpc.set_request_id(request.get_param_value("requestId"));
+        rpc.set_session_id(request.get_param_value("sessionId"));
+        rpc.set_filename(request.get_param_value("filename"));
+        const auto content_type = request.get_header_value("Content-Type");
+        const auto mime = std::string_view(content_type).substr(0, content_type.find(';')); // 取 Content-Type 的主类型部分
+        constexpr std::size_t kMaxAttachmentSize = 10 * 1024 * 1024;                        // 10 MB
+        if (request.body.size() > kMaxAttachmentSize)
+        {
+            ReplyError(response, 413, rpc.request_id(), ErrorCode::FILE_INVALID_INPUT);
+            return;
+        }
+        // 检查请求体是否包含必要字段：文件名、文件内容以及 Content-Type 是否为 application/octet-stream
+        const bool has_fields = !rpc.filename().empty() && !request.body.empty() && Utils::ToAsciiLower(Utils::TrimAsciiWhitespace(mime)) == "application/octet-stream";
+        ForwardFile(*_channels, response, rpc, has_fields, &FileService_Stub::UploadSQLiteFile, FileIdResult<chat2Data::UploadSQLiteFileResponse>, request.body);
     }
 
     void GatewayServiceImpl::ConnectDatabase(const httplib::Request &request, httplib::Response &response)

@@ -80,9 +80,9 @@ export function FileTable() {
   }
 
   return (
-    <div className="grid gap-3">
+    <div className="grid gap-5">
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="文件类型" className="flex gap-1 rounded-md border bg-card p-0.5">
+        <div role="group" aria-label="文件类型" className="segmented">
           {filters.map((item) => (
             <button
               key={item.value}
@@ -107,19 +107,19 @@ export function FileTable() {
       ) : !rows.length ? (
         <EmptyState title="没有符合条件的文件" hint="换一个类型或关键词试试。" />
       ) : (
-        <div className="overflow-x-auto rounded-md border">
+        <div className="overflow-x-auto rounded-xl border">
           <table className="w-full min-w-[560px] border-collapse text-sm">
             <thead className="bg-card text-muted-foreground">
               <tr>
                 {["名称", "大小", "上传时间", "操作"].map((head) => (
-                  <th key={head} scope="col" className={cn("border-b px-3 py-2 text-left font-normal", head === "大小" && "text-right")}>{head}</th>
+                  <th key={head} scope="col" className={cn("border-b px-4 py-3 text-left font-normal", head === "大小" && "text-right")}>{head}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {rows.map((item) => (
-                <tr key={item.fileId} className="hover:bg-card">
-                  <td className="max-w-[260px] border-b px-3 py-2">
+                <tr key={item.fileId} className="transition-ui hover:bg-card">
+                  <td className="max-w-[260px] border-b px-4 py-3">
                     <span className="flex items-center gap-2">
                       {isSqlite(item.fileName)
                         ? <Database className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-label="SQLite" />
@@ -127,8 +127,8 @@ export function FileTable() {
                       <span className="truncate" title={item.fileName}>{item.fileName}</span>
                     </span>
                   </td>
-                  <td className="border-b px-3 py-2 text-right font-mono tabular-nums">{formatSize(item.fileSize)}</td>
-                  <td className="border-b px-3 py-2 tabular-nums">{formatDateTime(item.uploadTime)}</td>
+                  <td className="border-b px-4 py-3 text-right font-mono tabular-nums">{formatSize(item.fileSize)}</td>
+                  <td className="border-b px-4 py-3 tabular-nums">{formatDateTime(item.uploadTime)}</td>
                   <td className="border-b px-3 py-1">
                     <div className="flex gap-1">
                       <Button variant="ghost" size="icon" aria-label={`预览 ${item.fileName}`} title="预览" onClick={() => preview(item)}><Eye /></Button>

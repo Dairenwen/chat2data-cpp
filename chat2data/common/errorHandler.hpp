@@ -73,6 +73,7 @@ namespace chat2Data
         // 网关子服务：700～799。
         GATEWAY_USER_RPC_FAILED = 700,
         GATEWAY_NOT_IMPLEMENTED,
+        GATEWAY_FILE_RPC_FAILED,
     };
 
     // 返回错误码对应的描述；未定义的错误码返回“未知错误”。

@@ -1,5 +1,5 @@
 // 聊天状态：由自有 SSE 协议驱动，不使用 Vercel AI SDK 的 useChat。
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import type { ApiError } from "../api/client"
 import { type StreamParams, sendStreamMessage } from "../api/stream"
 
@@ -24,6 +24,7 @@ export function useChat() {
   const [streaming, setStreaming] = useState(false)
   const abortRef = useRef<(() => void) | null>(null)
   const lastRef = useRef<{ text: string; context: Context; modelName?: string } | null>(null)
+  useEffect(() => () => { abortRef.current?.() }, [])
 
   const patchLast = useCallback((patch: (message: ChatMessage) => ChatMessage) => {
     setMessages((list) => list.map((message, i) => (i === list.length - 1 ? patch(message) : message)))
@@ -47,6 +48,7 @@ export function useChat() {
   }, [patchLast])
 
   const send = useCallback((text: string, context: Context, modelName?: string) => {
+    if (abortRef.current) return
     setMessages((list) => [
       ...list,
       { id: nextId(), role: "user", content: text },
@@ -65,6 +67,7 @@ export function useChat() {
 
   // 仅停止接收；后端不一定随之停止生成。
   const stop = useCallback(() => {
+    if (!abortRef.current) return
     abortRef.current?.()
     abortRef.current = null
     setStreaming(false)

@@ -14,6 +14,8 @@ import { queryClient } from "./lib/query"
 import { useHashRoute } from "./lib/router"
 import { applyTheme, useApp } from "./store/app"
 import { toast } from "./store/toast"
+import { useDb } from "./store/db"
+import { useMediaQuery } from "./hooks/useMediaQuery"
 import { Workspace } from "./Workspace"
 import "./styles.css"
 
@@ -25,6 +27,7 @@ configureClient({
   onSessionInvalid: () => {
     if (!useApp.getState().sessionId) return
     useApp.getState().clearAuth()
+    useDb.getState().setConnection(null)
     queryClient.clear()
     toast.error(sessionExpiredText)
   },
@@ -32,7 +35,9 @@ configureClient({
 applyTheme(useApp.getState().theme)
 
 function App() {
-  const { sessionId, user, setSession, setUser, clearAuth } = useApp()
+  const { sessionId, user, theme, setSession, setUser, clearAuth } = useApp()
+  const systemDark = useMediaQuery("(prefers-color-scheme: dark)")
+  useEffect(() => applyTheme(theme), [theme, systemDark])
   const { route } = useHashRoute()
   const [booting, setBooting] = useState(Boolean(sessionId))
   const [bootError, setBootError] = useState("")
@@ -47,12 +52,12 @@ function App() {
         users.getInfo(),
         queryClient.fetchQuery({ queryKey: ["models"], queryFn: ai.models }).catch(() => undefined),
       ])
-      setUser(info)
+      if (useApp.getState().sessionId === id) setUser(info)
     } catch (failure) {
       // 会话失效已由请求层统一处理；其余错误允许用户重试。
-      if (useApp.getState().sessionId) setBootError(errorMessage(failure))
+      if (useApp.getState().sessionId === id) setBootError(errorMessage(failure))
     } finally {
-      setBooting(false)
+      if (useApp.getState().sessionId === id) setBooting(false)
     }
   }, [setUser])
 
@@ -74,6 +79,7 @@ function App() {
       // 服务端退出失败时仍清除本地凭证，避免用户被卡在已登录界面。
     }
     clearAuth()
+    useDb.getState().setConnection(null)
     queryClient.clear()
   }
 
