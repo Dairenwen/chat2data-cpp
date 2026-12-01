@@ -14,6 +14,7 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <random>
+#include <stdexcept>
 #include <string_view>
 #include <sw/redis++/redis.h>
 #include <sw/redis++/transaction.h>
@@ -204,6 +205,38 @@ namespace chat2data
             text.remove_prefix(width);
         }
         return true;
+    }
+
+    std::string Utils::ReplaceInvalidUtf8(std::string_view value)
+    {
+        if (Utils::IsValidUtf8Length(value, value.size()))
+            return std::string(value);
+        std::string clean;
+        while (!value.empty())
+        {
+            const auto width = Utils::Utf8CharWidth(value);
+            const auto character = value.substr(0, width);
+            if (Utils::IsValidUtf8Length(character, 1))
+                clean += character;
+            else
+                clean += "\xef\xbf\xbd";
+            value.remove_prefix(width);
+        }
+        return clean;
+    }
+
+    std::string Utils::EncodeBase64(std::string_view bytes)
+    {
+        if (bytes.empty())
+            return {};
+        if (bytes.size() > static_cast<std::size_t>(std::numeric_limits<int>::max() / 4))
+            throw std::length_error("Base64 输入超出长度限制");
+
+        std::string encoded(4 * ((bytes.size() + 2) / 3) + 1, '\0');
+        // 用 OpenSSL 的 EVP_EncodeBlock 把任意字节编码成标准 Base64 字符串
+        const auto size = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(encoded.data()), reinterpret_cast<const unsigned char *>(bytes.data()), static_cast<int>(bytes.size()));
+        encoded.resize(size);
+        return encoded;
     }
 
     bool Utils::IsCompleteFastDfsId(std::string_view file_id) noexcept
@@ -443,6 +476,7 @@ namespace chat2data
         if (sql.find('\0') != sql.npos)
             return "SQL 含有空字节";
 
+        const auto *begin = sql.data();
         bool ended = false;
         while (!sql.empty())
         {
@@ -481,10 +515,12 @@ namespace chat2data
             // 每次只允许一条SQL语句执行，因此 SELECT 1; DROP TABLE x 会被拒绝
             if (ended)
                 return "每次只执行一条 SQL";
+            const auto *token_begin = sql.data(); // 记录跳过空白后的 token 开始位置
             if (first == ';')
             {
                 ended = true;
                 sql.remove_prefix(1);
+                continue;
             }
             else if (first == '\'' || first == '"' || first == 0x60 || (!mysql && first == '['))
             {
@@ -506,6 +542,8 @@ namespace chat2data
                 tokens.push_back({Kind::Symbol, std::string(1, sql.front())});
                 sql.remove_prefix(1);
             }
+            tokens.back().offset = static_cast<std::size_t>(token_begin - begin);      // 记录 token 在原始 SQL 中的偏移量
+            tokens.back().length = static_cast<std::size_t>(sql.data() - token_begin); // 记录 token 的长度
         }
         return {};
     }

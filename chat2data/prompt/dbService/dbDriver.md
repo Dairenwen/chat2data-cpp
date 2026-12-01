@@ -140,11 +140,11 @@ using PreparedParams = std::vector<PreparedParam>;
 1. MySQL 使用开发环境的 MySQL 8 系列 `libmysqlclient`。连接设置和参数绑定分别参考 [MySQL 连接选项](https://dev.mysql.com/doc/c-api/8.4/en/mysql-options.html)和 [预编译语句的数据结构](https://dev.mysql.com/doc/c-api/8.4/en/c-api-prepared-statement-data-structures.html)。
 2. SQLite 使用 SQLite3 3.37 或更新版本。语句准备和影响行数分别参考 [SQLite 语句准备](https://www.sqlite.org/c3ref/prepare.html)和 [SQLite 影响行数](https://www.sqlite.org/c3ref/changes.html)。
 3. gflags 负责读取连接参数。参考 [连接参数入口](../../svc_dbService/dbDriver/databaseFlags.hpp)、[统一驱动接口](../../svc_dbService/dbDriver/database.hpp)和 [驱动工厂](../../svc_dbService/dbDriver/databaseFactory.cpp)。
-4. 用 Google Test 和 CTest 验证，参考 [驱动构建](../../svc_dbService/dbDriver/CMakeLists.txt)及 [驱动测试](../../tests/svc_dbService/databaseDriver_test.cpp)。SQL 检查参考 [公共工具](../../common/utils.hpp)、[MySQL 注释规则](https://dev.mysql.com/doc/refman/8.4/en/comments.html)和 [SQLite 连接设置](https://www.sqlite.org/c3ref/c_dbconfig_defensive.html)。
+4. 用 Google Test 和 CTest 验证，参考 [驱动构建](../../svc_dbService/CMakeLists.txt)及 [驱动测试](../../tests/svc_dbService/databaseDriver_test.cpp)。SQL 检查参考 [公共工具](../../common/utils.hpp)、[MySQL 注释规则](https://dev.mysql.com/doc/refman/8.4/en/comments.html)和 [SQLite 连接设置](https://www.sqlite.org/c3ref/c_dbconfig_defensive.html)。
 
 表清单和表结构接口读取当前数据库里的常规表。临时表在创建它的连接上通过 SQL 读取。例如 `SELECT * FROM worksheet_copy LIMIT 0` 返回列名和列类型，可用来预览列结构。
 
-驱动目录可以单独作为 CMake 源目录。构建目标为 `db_driver`，测试目标为 `db_driver_test`。连接参数直接用 gflags 在命令行中指定。
+从 `chat2data` 项目根目录配置 CMake。构建目标为 `db_driver`，测试目标为 `db_driver_test`，测试程序位于 `build/svc_dbService/`。连接参数直接用 gflags 在命令行中指定。
 
 | 用途               | gflags 参数                                                                                                                               |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -156,11 +156,11 @@ using PreparedParams = std::vector<PreparedParam>;
 工厂和 SQLite 临时文件测试随 `BUILD_TESTING` 注册，可用 CTest 运行。通过 `--db_sqlite_path` 指定现有文件时，指定文件预览用例只执行读操作。MySQL 测试使用独立测试库，通过测试程序直接传入参数。下面的密码和文件路径是示例值。
 
 ```bash
-./build/db_driver_test --gtest_filter='MySQLDriver.*' \
+./build/svc_dbService/db_driver_test --gtest_filter='MySQLDriver.*' \
   --db_mysql_host=mysql-service --db_mysql_port=3306 \
   --db_mysql_database=driver_test --db_mysql_user=driver_tester \
   --db_mysql_password='<测试账号密码>' --db_mysql_tls_mode=required
 
-./build/db_driver_test --gtest_filter='SQLiteCommandLine.*' \
+./build/svc_dbService/db_driver_test --gtest_filter='SQLiteCommandLine.*' \
   --db_sqlite_path=/tmp/preview.db --db_sqlite_readonly=true --db_sqlite_busy_timeout_ms=1000
 ```

@@ -53,6 +53,12 @@ namespace chat2data
         // 校验 UTF-8 编码，并检查字符数是否在上限内。
         static bool IsValidUtf8Length(std::string_view text, std::size_t max_characters) noexcept;
 
+        // 用 Unicode 替换字符修复无效 UTF-8 序列，原样保留有效字节。
+        static std::string ReplaceInvalidUtf8(std::string_view text);
+
+        // 对原始字节进行带填充的 Base64 编码，输入可以包含空字节。输入超过编码器可处理的长度时抛出 std::length_error。
+        static std::string EncodeBase64(std::string_view bytes);
+
         // 校验 FastDFS 文件 ID 的组名和远端路径格式。
         static bool IsCompleteFastDfsId(std::string_view file_id) noexcept;
 
@@ -133,6 +139,8 @@ namespace chat2data
         {
             Kind kind;
             std::string text;
+            std::size_t offset = 0; // 记录每个token的起始位置
+            std::size_t length = 0; // 记录每个token的长度
 
             /**
              * @brief 判断词或符号是否与指定内容相同。

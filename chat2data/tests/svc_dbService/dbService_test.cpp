@@ -1,0 +1,575 @@
+#include "databaseFactory.hpp"
+#include "databaseFlags.hpp"
+#include "dbBusiness.hpp"
+#include "dbServiceImpl.hpp"
+#include "utils.hpp"
+#include "fileInfoEntity-odb.hxx"
+#include "worksheetEntity-odb.hxx"
+
+#include <brpc/channel.h>
+#include <brpc/server.h>
+#include <gflags/gflags.h>
+#include <gtest/gtest.h>
+#include <odb/mysql/database.hxx>
+#include <sqlite3.h>
+
+#include <algorithm>
+#include <fstream>
+#include <future>
+#include <iterator>
+#include <utility>
+
+namespace chat2data
+{
+    namespace
+    {
+        constexpr char kSource[] = "group1/M00/00/00/workbook.xlsx";
+
+        template <typename Work>
+        ErrorCode ErrorFrom(Work work)
+        {
+            try
+            {
+                work();
+                return ErrorCode::SUCCESS;
+            }
+            catch (const Chat2DataException &error)
+            {
+                return error.Code();
+            }
+        }
+
+        class StubExcelDriver final : public IDatabase
+        {
+        public:
+            DriverStatus connect() override { return {}; }
+            DriverStatus disconnect() override { return {}; }
+            DriverStatus ping() override { return {}; }
+            MetadataResult<std::vector<std::string>> listTables() override { return {}; }
+            MetadataResult<TableInfo> getTableStruct(std::string_view) override { return {}; }
+            QueryResult executeQuery(std::string_view, const PreparedParams &) override { return {}; }
+            QueryResult executeModify(std::string_view, const PreparedParams &) override { return {}; }
+            DriverStatus beginTransaction() override { return {}; }
+            DriverStatus commit() override { return {}; }
+            DriverStatus rollback() override { return {}; }
+            std::string quoteIdentifier(std::string_view name) const override { return std::string(name); }
+            std::string convertExcelTypeToSql(std::string_view type) const override { return std::string(type); }
+        };
+
+        class DBTestDirectory : public testing::Test
+        {
+        protected:
+            void SetUp() override
+            {
+                directory = std::filesystem::temp_directory_path() / ("chat2data-db-test-" + Utils::GenerateSecureId());
+                std::filesystem::create_directory(directory);
+            }
+
+            void TearDown() override
+            {
+                business.reset();
+                std::filesystem::remove_all(directory);
+            }
+
+            std::filesystem::path directory;
+            std::unique_ptr<DBBusiness> business;
+        };
+
+        class DBSQLite : public DBTestDirectory
+        {
+        protected:
+            void SetUp() override
+            {
+                DBTestDirectory::SetUp();
+                const auto path = directory / "source.db";
+                sqlite3 *raw = nullptr;
+                const auto opened = sqlite3_open(path.c_str(), &raw);
+                std::unique_ptr<sqlite3, decltype(&sqlite3_close)> fixture(raw, sqlite3_close);
+                ASSERT_EQ(SQLITE_OK, opened);
+                ASSERT_EQ(SQLITE_OK, sqlite3_exec(raw,
+                    "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, extra BLOB);"
+                    "CREATE UNIQUE INDEX unique_extra ON items(extra) WHERE extra IS NOT NULL;"
+                    "INSERT INTO items VALUES(1,'one',x'00FF'),(2,'two',NULL),(3,'three',x'');"
+                    "INSERT INTO items(id,name) VALUES(20,'erased'); DELETE FROM items WHERE id=20;"
+                    "CREATE TABLE empty(value TEXT); CREATE TABLE private_data(value TEXT);"
+                    "INSERT INTO private_data VALUES(CAST(x'FF41' AS TEXT))",
+                    nullptr, nullptr, nullptr));
+                fixture.reset();
+                std::ifstream input(path, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(input), {});
+
+                DBFileDependencies files;
+                files.locate_sqlite = [this](const std::string &request, const std::string &session,
+                                             const std::string &user, const std::string &file)
+                {
+                    EXPECT_EQ("request", request);
+                    EXPECT_EQ("session", session);
+                    EXPECT_EQ("owner", user);
+                    EXPECT_EQ("sqlite-file", file);
+                    EXPECT_TRUE(business->Connections().IsSQLiteInUse(file));
+                    if (locate)
+                        locate();
+                    return std::string("group1/M00/00/00/source.db");
+                };
+                files.download = [this](const auto &, std::string &body)
+                {
+                    body = bytes;
+                    return true;
+                };
+                DBLimits limits;
+                limits.query_rows = 2;
+                limits.write_rows = 2;
+                business = std::make_unique<DBBusiness>([this](const DBConfig &config) -> std::unique_ptr<IDatabase>
+                {
+                    if (config.getType() == DBType::MYSQL)
+                        return std::make_unique<StubExcelDriver>();
+                    return factory.createDatabase(config);
+                }, files, directory / "state", "test-node", MySQLConfig{}, 100, limits);
+                business->Recover();
+            }
+
+            DBContext Connect(bool readonly = false)
+            {
+                auto context = identity;
+                context.connection = business->ConnectSQLite(context, readonly);
+                context.file.clear();
+                return context;
+            }
+
+            DBContext identity{"request", "session", "owner", {}, "sqlite-file", {}};
+            DatabaseFactory factory;
+            std::string bytes;
+            std::function<void()> locate;
+        };
+
+        TEST_F(DBSQLite, OccupancyAndInFlightDisconnect)
+        {
+            // 原件定位期间已经登记占用。断开等待持锁请求完成才删除本地副本。
+            std::promise<void> reached, resume;
+            auto release = resume.get_future();
+            locate = [&] { reached.set_value(); release.wait(); };
+            auto opening = std::async(std::launch::async, [&] { return Connect(); });
+            reached.get_future().wait();
+            EXPECT_TRUE(business->Connections().IsSQLiteInUse(identity.file));
+            resume.set_value();
+            const auto context = opening.get();
+            std::future<void> closing;
+            {
+                auto lease = business->Connections().Acquire(context.connection, context.user);
+                const auto local = lease->directory;
+                closing = std::async(std::launch::async, [&]
+                {
+                    business->Connections().Disconnect(context.connection, context.user);
+                });
+                EXPECT_EQ(std::future_status::timeout, closing.wait_for(std::chrono::milliseconds(30)));
+                EXPECT_TRUE(std::filesystem::exists(local));
+                EXPECT_TRUE(business->Connections().IsSQLiteInUse(identity.file));
+            }
+            closing.get();
+            EXPECT_FALSE(business->Connections().IsSQLiteInUse(identity.file));
+            EXPECT_TRUE(std::filesystem::is_empty(directory / "state" / "sqlite"));
+
+            locate = {};
+            bytes.clear();
+            EXPECT_EQ(ErrorCode::DB_SQLITE_DOWNLOAD_FAILED, ErrorFrom([&] { Connect(); }));
+            EXPECT_FALSE(business->Connections().IsSQLiteInUse(identity.file));
+        }
+
+        TEST_F(DBSQLite, BackupConstraintsIsolationAndRollback)
+        {
+            const auto context = Connect();
+            const auto other = Connect(true);
+            auto unauthorized = context;
+            unauthorized.user = "other";
+            EXPECT_EQ(ErrorCode::DB_CONNECTION_UNAVAILABLE, ErrorFrom([&] { business->ListTables(unauthorized); }));
+            EXPECT_EQ(ErrorCode::DB_READONLY, ErrorFrom([&]
+            {
+                business->ExecuteSQL(other, "UPDATE items SET name='closed' WHERE id=1", {});
+            }));
+            EXPECT_EQ(ErrorCode::DB_RESULT_LIMIT, ErrorFrom([&]
+            {
+                business->ExecuteSQL(context, "SELECT name FROM items", {});
+            }));
+            EXPECT_EQ(ErrorCode::DB_RESULT_LIMIT, ErrorFrom([&]
+            {
+                business->ExecuteSQL(context, "UPDATE items SET name=name WHERE id>0", {});
+            }));
+            EXPECT_TRUE(business->GetConnTempTables(context).empty());
+
+            EXPECT_EQ(1U, business->ExecuteSQL(context, "UPDATE items SET name=? WHERE id=1", {std::string("changed")})
+                              .result.affectedRows);
+            EXPECT_EQ(ErrorCode::DB_SQL_FAILED, ErrorFrom([&]
+            {
+                business->ExecuteSQL(context, "UPDATE items SET name='two' WHERE id=1", {});
+            }));
+            business->ExecuteSQL(context, "UPDATE items SET extra=? WHERE id=1", {std::string("unique value")});
+            EXPECT_EQ(ErrorCode::DB_SQL_FAILED, ErrorFrom([&]
+            {
+                business->ExecuteSQL(context, "UPDATE items SET extra=? WHERE id=2", {std::string("unique value")});
+            }));
+            EXPECT_EQ(1U, business->ExecuteSQL(context, "INSERT INTO items (name) VALUES (?)", {std::string("new")})
+                              .result.affectedRows);
+            const auto selected = business->ExecuteSQL(context,
+                "SELECT x.id, x.name AS item_name FROM items AS x WHERE x.id=? OR x.id=? ORDER BY x.id;",
+                {std::int64_t{1}, std::int64_t{21}});
+            ASSERT_EQ(2U, selected.result.rows.size());
+            EXPECT_EQ("changed", std::get<std::string>(selected.result.rows[0][1]));
+            EXPECT_EQ("new", std::get<std::string>(selected.result.rows[1][1]));
+            EXPECT_EQ("one", std::get<std::string>(business->GetTableData(context, "items", true, 1, 1).result.rows[0][1]));
+            EXPECT_EQ("one", std::get<std::string>(business->GetTableData(other, "items", false, 1, 1).result.rows[0][1]));
+            // 工作副本改写表名及其限定词，字符串字面值里的同名文本保持原样。
+            const auto literal = business->ExecuteSQL(context,
+                "SELECT '中文 items; 原文', items.name FROM /* items */ items WHERE items.id=1; -- items", {});
+            ASSERT_EQ(1U, literal.result.rows.size());
+            EXPECT_EQ("中文 items; 原文", std::get<std::string>(literal.result.rows[0][0]));
+            EXPECT_EQ("changed", std::get<std::string>(literal.result.rows[0][1]));
+            EXPECT_EQ(std::vector<std::string>{"items"}, business->GetConnTempTables(context));
+            EXPECT_EQ(ErrorCode::DB_SQL_REJECTED, ErrorFrom([&]
+            {
+                business->ExecuteSQL(context, "SELECT name FROM items WHERE id IN (SELECT value FROM private_data)", {});
+            }));
+            EXPECT_EQ(ErrorCode::DB_SQL_REJECTED, ErrorFrom([&]
+            {
+                business->ExecuteSQL(context, "SELECT missing FROM items", {});
+            }));
+            business->Connections().DeleteUser(context.user);
+            EXPECT_FALSE(business->Connections().IsSQLiteInUse(identity.file));
+        }
+
+        TEST_F(DBSQLite, RpcPreviewAndResultErrors)
+        {
+            DBServiceImpl service(*business);
+            brpc::Server server;
+            brpc::ServerOptions server_options;
+            server_options.has_builtin_services = false;
+            ASSERT_EQ(0, server.AddService(&service, brpc::SERVER_DOESNT_OWN_SERVICE));
+            ASSERT_EQ(0, server.Start("127.0.0.1:0", &server_options));
+            brpc::Channel channel;
+            brpc::ChannelOptions options;
+            options.max_retry = 0;
+            ASSERT_EQ(0, channel.Init(server.listen_address(), &options));
+            chat2Data::DatabaseService_Stub stub(&channel);
+
+            // 通过真实 brpc 信道建立 SQLite 连接，验证协议配置与可信身份的映射。
+            auto context = identity;
+            chat2Data::ConnectDatabaseRequest connect;
+            connect.set_request_id(context.request);
+            connect.set_session_id(context.session);
+            connect.set_user_id(context.user);
+            connect.mutable_database()->set_type(chat2Data::DATABASE_TYPE_SQLITE);
+            connect.mutable_database()->mutable_sqlite_config()->set_file_id(context.file);
+            chat2Data::ConnectDatabaseResponse connected;
+            brpc::Controller connect_controller;
+            stub.ConnectDatabase(&connect_controller, &connect, &connected, nullptr);
+            ASSERT_FALSE(connect_controller.Failed()) << connect_controller.ErrorText();
+            ASSERT_EQ(0, connected.error_code()) << connected.error_msg();
+            ASSERT_TRUE(connected.has_result());
+            context.connection = connected.result().connection_id();
+
+            chat2Data::GetTableDataRequest request;
+            request.set_request_id(context.request);
+            request.set_session_id(context.session);
+            request.set_user_id(context.user);
+            request.set_connection_id(context.connection);
+            request.set_table_name("items");
+            request.set_page_size(1);
+            const auto preview = [&](unsigned page, int expected)
+            {
+                request.set_page_number(page);
+                chat2Data::GetTableDataResponse response;
+                brpc::Controller controller;
+                stub.GetTableData(&controller, &request, &response, nullptr);
+                EXPECT_FALSE(controller.Failed()) << controller.ErrorText();
+                EXPECT_EQ(request.request_id(), response.request_id());
+                EXPECT_EQ(expected, response.error_code()) << response.error_msg();
+                return response;
+            };
+            const auto first = preview(0, 0);
+            ASSERT_TRUE(first.has_result());
+            EXPECT_EQ(3U, first.result().table_data().total_rows());
+            EXPECT_EQ("AP8=", first.result().table_data().rows(0).cells(2));
+            EXPECT_EQ("BLOB", first.result().table_data().rows(0).cell_types(2));
+            EXPECT_TRUE(preview(2, 0).result().table_data().rows(0).nulls(2));
+            const auto bad = preview(4, static_cast<int>(ErrorCode::DB_INVALID_INPUT));
+            EXPECT_FALSE(bad.has_result());
+
+            request.set_table_name("empty");
+            const auto empty = preview(0, 0);
+            EXPECT_EQ(1U, empty.result().table_data().total_pages());
+            EXPECT_EQ(0, empty.result().table_data().rows_size());
+            EXPECT_EQ(1, empty.result().table_schema().column_info_size());
+
+            // SQLite TEXT 可能包含无效 UTF-8，RPC 用替换字符修复并保留后续有效字节。
+            request.set_table_name("private_data");
+            const auto repaired = preview(0, 0);
+            ASSERT_TRUE(repaired.has_result());
+            EXPECT_EQ("�A", repaired.result().table_data().rows(0).cells(0));
+            server.Stop(0);
+            server.Join();
+        }
+
+        class DBMySQL : public DBTestDirectory
+        {
+        protected:
+            static void Execute(odb::database &database, const std::string &sql)
+            {
+                odb::transaction transaction(database.begin());
+                database.execute(sql);
+                transaction.commit();
+            }
+
+            std::shared_ptr<odb::database> Open(const std::string &schema)
+            {
+                return std::make_shared<odb::mysql::database>(config.username, config.password, schema, config.host,
+                                                               config.port, nullptr, config.charset);
+            }
+
+            void SetUp() override
+            {
+                DBTestDirectory::SetUp();
+                config = MySQLConfigFromFlags();
+                config.database = "db_svc_test_" + Utils::GenerateSecureId();
+                admin = Open("");
+                Execute(*admin, "CREATE DATABASE `" + config.database + "` DEFAULT CHARACTER SET utf8mb4");
+                created = true;
+                metadata = Open(config.database);
+                std::ifstream schema(DB_FILE_SCHEMA);
+                ASSERT_TRUE(schema);
+                std::string statement;
+                while (std::getline(schema, statement, ';'))
+                {
+                    if (!Utils::TrimAsciiWhitespace(statement).empty())
+                        Execute(*metadata, statement);
+                }
+                files = MakeDBFileDependencies(metadata, {}, "", 1000);
+                Start();
+            }
+
+            void TearDown() override
+            {
+                business.reset();
+                files = {};
+                metadata.reset();
+                if (created)
+                    Execute(*admin, "DROP DATABASE `" + config.database + "`");
+                DBTestDirectory::TearDown();
+            }
+
+            void Start()
+            {
+                business = std::make_unique<DBBusiness>([this](const DBConfig &incoming)
+                {
+                    return factory.createDatabase(incoming);
+                }, files, directory / "state", "test-node", config, 100, DBLimits{});
+                business->Recover();
+            }
+
+            void SaveFile(const std::string &status, const std::vector<ExcelSheetRecord> &sheets = {})
+            {
+                odb::transaction transaction(metadata->begin());
+                file.status = status;
+                if (file.id == 0)
+                {
+                    file.fileId = context.file;
+                    file.userId = context.user;
+                    file.fileName = "book.xlsx";
+                    file.fileExt = "xlsx";
+                    file.fdfsFileId = kSource;
+                    metadata->persist(file);
+                }
+                else
+                    metadata->update(file);
+                for (const auto &sheet : sheets)
+                {
+                    WorksheetEntity mapping;
+                    mapping.fileId = file.fileId;
+                    mapping.worksheetName = sheet.worksheet;
+                    mapping.tableName = sheet.table;
+                    metadata->persist(mapping);
+                }
+                transaction.commit();
+            }
+
+            google::protobuf::RepeatedPtrField<chat2Data::WorksheetData> Workbook()
+            {
+                google::protobuf::RepeatedPtrField<chat2Data::WorksheetData> sheets;
+                auto *sheet = sheets.Add();
+                sheet->set_name("原始工作表");
+                auto *id = sheet->add_columns();
+                id->set_name("id");
+                id->set_type("BIGINT");
+                auto *internal = sheet->add_columns();
+                internal->set_name("_c2d_row");
+                internal->set_type("TEXT");
+                sheet->set_total_cols(2);
+                sheet->set_total_rows(4);
+                const auto append = [&](const char *value, const char *type, const char *text, const char *text_type)
+                {
+                    auto *row = sheet->add_rows();
+                    auto *cell = row->add_cells();
+                    cell->set_value(value);
+                    cell->set_type(type);
+                    auto *label = row->add_cells();
+                    label->set_value(text);
+                    label->set_type(text_type);
+                };
+                append("9", "Integer", "NULL", "String");
+                append("001", "String", "", "Empty");
+                append("#DIV/0!", "Error", "", "String");
+
+                auto *header = sheets.Add();
+                header->set_name("只有表头");
+                header->mutable_columns()->Add()->CopyFrom(*id);
+                header->set_total_cols(1);
+                header->set_total_rows(1);
+                return sheets;
+            }
+
+            DBContext context{"request", "session", "owner", DBConnMgr::kExcelConnection, "workbook-1", "chat1"};
+            DatabaseFactory factory;
+            DBFileDependencies files;
+            FileInfoEntity file;
+            MySQLConfig config;
+            std::shared_ptr<odb::database> admin, metadata;
+            bool created = false;
+        };
+
+        TEST_F(DBMySQL, ImportPreviewChatIsolationAndDrop)
+        {
+            SaveFile("uploading");
+            const auto sheets = Workbook();
+            const auto imported = business->ImportExcel(context, kSource, sheets);
+            ASSERT_EQ(2U, imported.size());
+            EXPECT_EQ("只有表头", imported[1].worksheet);
+            EXPECT_EQ(0U, imported[1].rows);
+            EXPECT_EQ(imported[0].table, business->ImportExcel(context, kSource, sheets)[0].table);
+            SaveFile("ready", imported);
+            const auto &table = imported[0].table;
+            DBPage data;
+            ASSERT_NO_THROW(data = business->GetTableData(context, table, true, 1, 3));
+            ASSERT_EQ(3U, data.count);
+            ASSERT_EQ(2U, data.schema.columns.size());
+            EXPECT_EQ("9", std::get<std::string>(data.result.rows[0][0]));
+            EXPECT_EQ("001", std::get<std::string>(data.result.rows[1][0]));
+            EXPECT_EQ("NULL", std::get<std::string>(data.result.rows[0][1]));
+            EXPECT_TRUE(std::holds_alternative<std::monostate>(data.result.rows[1][1]));
+            EXPECT_EQ("", std::get<std::string>(data.result.rows[2][1]));
+            EXPECT_EQ(0U, business->GetTableData(context, imported[1].table, true, 1, 1).count);
+            const auto quoted = "`" + table + "`";
+            EXPECT_EQ(ErrorCode::DB_SQL_REJECTED, ErrorFrom([&]
+            {
+                business->ExecuteSQL(context, "SELECT `_c2d_row_2` FROM " + quoted, {});
+            }));
+            DBExecution execution;
+            ASSERT_NO_THROW(execution = business->ExecuteSQL(context, "UPDATE " + quoted + " SET id=? WHERE id=?",
+                                                              {std::string("changed"), std::string("001")}));
+            EXPECT_EQ(1U, execution.result.affectedRows);
+            auto chat2 = context;
+            chat2.chat = "chat2";
+            EXPECT_TRUE(business->GetConnTempTables(chat2).empty());
+            EXPECT_EQ("001", std::get<std::string>(business->GetTableData(chat2, table, false, 2, 1).result.rows[0][0]));
+            EXPECT_EQ("changed", std::get<std::string>(business->GetTableData(context, table, false, 2, 1).result.rows[0][0]));
+
+            SaveFile("deleting");
+            business->DropExcel(context, kSource);
+            business->DropExcel(context, kSource);
+            EXPECT_EQ(ErrorCode::DB_IMPORT_SEALED, ErrorFrom([&] { business->ImportExcel(context, kSource, sheets); }));
+            auto database = factory.createDatabase(config);
+            ASSERT_TRUE(database->connect());
+            const auto tables = database->listTables();
+            ASSERT_TRUE(tables);
+            EXPECT_EQ(tables.value.end(), std::find(tables.value.begin(), tables.value.end(), table));
+        }
+
+        TEST_F(DBMySQL, DropWaitsForImportAndSealsLateRequests)
+        {
+            SaveFile("uploading");
+            const auto read = files.read;
+            std::promise<void> entered, finish;
+            auto release = finish.get_future();
+            files.read = [&](const std::string &id)
+            {
+                entered.set_value();
+                release.wait();
+                return read(id);
+            };
+            business.reset();
+            Start();
+            const auto workbook = Workbook();
+            auto running = std::async(std::launch::async, [&] { return business->ImportExcel(context, kSource, workbook); });
+            entered.get_future().wait();
+            EXPECT_EQ(ErrorCode::DB_IMPORT_BUSY, ErrorFrom([&] { business->DropExcel(context, kSource); }));
+            finish.set_value();
+            EXPECT_EQ(2U, running.get().size());
+
+            business.reset();
+            files.read = read;
+            Start();
+            business->DropExcel(context, kSource);
+            odb::transaction transaction(metadata->begin());
+            file.fdfsFileId.reset();
+            file.status = "pending";
+            metadata->update(file);
+            transaction.commit();
+            EXPECT_EQ(ErrorCode::DB_IMPORT_SEALED, ErrorFrom([&] { business->ImportExcel(context, kSource, workbook); }));
+        }
+
+        TEST_F(DBMySQL, FailedBatchCompensationRetainsCleanupProgress)
+        {
+            SaveFile("uploading");
+            const auto drop = files.drop_excel_table;
+            bool failed = false;
+            files.drop_excel_table = [&](const std::string &table)
+            {
+                if (!failed)
+                {
+                    failed = true;
+                    throw Chat2DataException(ErrorCode::DB_CLEANUP_FAILED);
+                }
+                drop(table);
+            };
+            business.reset();
+            Start();
+
+            // 第二张表的物理列名被 MySQL 拒绝。首张表已建成，必须按清单补偿。
+            auto workbook = Workbook();
+            workbook.Mutable(1)->mutable_columns(0)->set_name("bad ");
+            EXPECT_EQ(ErrorCode::DB_CLEANUP_FAILED, ErrorFrom([&] { business->ImportExcel(context, kSource, workbook); }));
+            EXPECT_TRUE(failed);
+            business->RetryExcelCleanup();
+            business->DropExcel(context, kSource);
+            auto driver = factory.createDatabase(config);
+            ASSERT_TRUE(driver->connect());
+            const auto tables = driver->listTables();
+            ASSERT_TRUE(tables);
+            EXPECT_TRUE(std::none_of(tables.value.begin(), tables.value.end(), DBManifest::IsTableName));
+        }
+
+        TEST_F(DBMySQL, RecoveryCleansInterruptedBatchAndRejectsLateImport)
+        {
+            SaveFile("uploading");
+            business.reset();
+            const auto table = std::string(DBManifest::kTablePrefix) + Utils::GenerateSecureId() + "_1";
+            {
+                DBManifest manifest(directory / "state");
+                manifest.Add({context.file, kSource, context.user, ExcelBatch::State::Creating,
+                              {{"first", table, "_c2d_row", 0, false}}});
+            }
+            Execute(*metadata, "CREATE TABLE `" + table + "` (id BIGINT)");
+            Start();
+            auto driver = factory.createDatabase(config);
+            ASSERT_TRUE(driver->connect());
+            const auto tables = driver->listTables();
+            ASSERT_TRUE(tables);
+            EXPECT_EQ(tables.value.end(), std::find(tables.value.begin(), tables.value.end(), table));
+            EXPECT_EQ(ErrorCode::DB_IMPORT_SEALED, ErrorFrom([&] { business->ImportExcel(context, kSource, Workbook()); }));
+        }
+    }
+}
+
+int main(int argc, char **argv)
+{
+    testing::InitGoogleTest(&argc, argv);
+    gflags::ParseCommandLineFlags(&argc, &argv, true);
+    return RUN_ALL_TESTS();
+}
