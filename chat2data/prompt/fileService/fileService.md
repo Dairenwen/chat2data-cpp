@@ -8,7 +8,7 @@
 
 ## 1. 接口定义
 
-协议使用 `proto3` 和 `chat2Data` 包名，服务名为 `FileService`，接口签名及字段以 [fileService.proto](../../proto/fileService.proto) 为准。
+文件服务严格使用 [接口设计第 2.2 节](../../docs/接口设计.md#22-文件子服务)列出的 11 个 RPC。协议使用 `proto3` 和 `chat2Data` 包名，服务名为 `FileService`，签名及字段以 [fileService.proto](../../proto/fileService.proto) 为准。存储服务调用同样遵循第 2.6 节的 11 个 RPC。`FileDownstream` 是内部 C++ 适配接口，其跨服务调用按已定义的 RPC 组织。
 
 | RPC 接口                     | 主要参数                              | 成功结果                      |
 | ---------------------------- | ------------------------------------- | ----------------------------- |
@@ -124,7 +124,7 @@
 ### 4.3 查询、下载和预览
 
 1. `GetFileInfo` 按业务文件 ID 返回已就绪文件的元数据。 `GetFileList` **直接查询当前用户的已就绪文件**。 `DownloadFile` 先复用单文件的读取和校验流程，再按 FastDFS ID 下载原件，最后返回文件名及附件。
-2. `PreviewExcel` 先取得元数据和映射，核对文件类型、归属和状态。接着按工作表原名精确定位，调用 `PreviewImportedWorksheet`，向存储子服务传递用户 ID、业务文件 ID、实际表名、页码和页容量。最后组合列名、分页数据和文件元数据。
+2. `PreviewExcel` 先取得元数据和映射，核对文件类型、归属和状态。接着按工作表原名精确定位，通过内部预览适配方法调用存储子服务的 `GetTableData`，传入 `excel_default`、可信用户身份、业务文件 ID、实际表名、页码、页容量和 `force_original = true`。最后组合列名、分页数据和文件元数据。
 3. `GetWorksheetDBTables` 复用文件和映射的读取及校验流程，按工作簿顺序返回实际表名。
 
 **注意事项**
@@ -135,7 +135,7 @@
 ### 4.4 关联会话和删除文件
 
 1. `HandleFileChatSessionMap` 先确认所属 Excel 文件已就绪，接着把用户 ID、聊天会话 ID 和文件 ID 交给 AI 子服务的 `UpdateSessionFile`。由 AI 子服务负责校验会话归属、保存关联，再返回结果。**一个文件可关联多个会话，重复关联同一文件返回成功。**
-2. `DeleteFile` 先核对归属，再按缓存策略将已就绪文件标记为删除中并使缓存失效。重试沿用删除中状态，上传中的文件返回处理中。Excel 文件先调用 `DeleteFileChatSessions` 清理关联会话及消息，再使用文件 ID 和当前 FastDFS ID 调用 `DropTableExcel` 清理物理表。SQLite 文件调用 `HasSQLiteFileConnections` 检查占用，有正在建立或已建立的连接时恢复已就绪并提示先断开，检查失败时保留删除中状态。
+2. `DeleteFile` 先核对归属，再按缓存策略将已就绪文件标记为删除中并使缓存失效。重试沿用删除中状态，上传中的文件返回处理中。Excel 文件先由内部会话清理适配方法组织 AI 服务已定义的 RPC，清理关联会话及消息，再使用文件 ID 和当前 FastDFS ID 调用 `DropTableExcel` 清理物理表。SQLite 文件通过内部适配层检查占用，查到建立中、已建立或清理中的连接时恢复已就绪并提示先断开。文件级占用检查的跨服务对接方式为待确定项，当前生产适配返回 `FILE_DEPENDENCY_FAILED` 并保留删除中状态，接口范围以现有协议为准。
 3. 确认可继续清理后删除 FastDFS 原件，再通过延迟双删移除文件记录及级联映射。所有步骤成功后返回成功。清理失败时保留删除中记录，重试沿用原文件 ID。
 
 **注意事项**

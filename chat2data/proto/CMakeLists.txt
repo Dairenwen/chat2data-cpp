@@ -13,7 +13,7 @@ function(add_service_proto target name)
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${PROTO_CODE_DIR}"
         COMMAND protobuf::protoc
                 "--proto_path=${CMAKE_CURRENT_SOURCE_DIR}" "--cpp_out=${PROTO_CODE_DIR}" "${proto_file}"
-        DEPENDS protobuf::protoc "${proto_file}"
+        DEPENDS protobuf::protoc "${proto_file}" ${ARGN}
         VERBATIM
     )
 
@@ -28,3 +28,5 @@ add_service_proto(user_service_proto userService)
 add_service_proto(notify_service_proto notifyService)
 add_service_proto(excel_parse_service_proto excelParseService)
 add_service_proto(file_service_proto fileService)
+add_service_proto(db_service_proto dbService "${CMAKE_CURRENT_SOURCE_DIR}/excelParseService.proto")
+target_link_libraries(db_service_proto PUBLIC excel_parse_service_proto)

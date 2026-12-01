@@ -16,7 +16,7 @@ namespace chat2data
     {
         using Breezefdfs::FDFSClient;
 
-        // 删除原件时先定位 Storage 节点，定位失败或原件不存在都算成功。原件删除失败时记录日志并返回 false
+        // 删除原件时先定位 Storage，定位失败返回错误，删除返回原件已不存在时按完成处理。
         bool RemoveOriginal(const std::string &fdfs_id)
         {
             if (!chat2data::Utils::IsCompleteFastDfsId(fdfs_id))
@@ -47,7 +47,7 @@ namespace chat2data
             return false;
         }
 
-        // 当前还没有实现存储子服务以及AI子服务，采用继承方便在测试中注入 RPC 依赖，生产环境使用 MakeFastDfsStorage 和 MakeFileDownstream。
+        // 文件服务的内部适配器，目前通过两个已定义的解析 RPC 读取工作簿，其余依赖保留占位实现。
         class RpcFileDownstream final : public FileDownstream
         {
         public:
@@ -70,7 +70,7 @@ namespace chat2data
                 chat2Data::GetWorksheetsResponse names;
                 brpc::Controller list_controller;
                 stub.GetWorksheets(&list_controller, &list, &names, nullptr);
-                CheckParserResponse(list_controller, names.error_code(), request_id);
+                CheckParserResponse(list_controller, names.error_code(), request_id, names.request_id());
                 if (names.worksheets().empty())
                     throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_PARSE_FAILED);
 
@@ -82,7 +82,7 @@ namespace chat2data
                 chat2Data::ParseExcelResponse data;
                 brpc::Controller parse_controller;
                 stub.ParseExcel(&parse_controller, &parse, &data, nullptr);
-                CheckParserResponse(parse_controller, data.error_code(), request_id);
+                CheckParserResponse(parse_controller, data.error_code(), request_id, data.request_id());
                 if (data.worksheets_size() != parse.worksheets_size())
                     throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_PARSE_FAILED);
 
@@ -107,11 +107,17 @@ namespace chat2data
             void DeleteFileChatSessions(const FileInfoEntity &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
 
         private:
-            static void CheckParserResponse(const brpc::Controller &controller, int error_code, const std::string &request_id)
+            static void CheckParserResponse(const brpc::Controller &controller, int error_code, const std::string &request_id, const std::string &response_request_id)
             {
                 if (controller.Failed())
                 {
                     WRN("调用 Excel 解析服务失败，请求 ID {}，RPC 错误码 {}", request_id, controller.ErrorCode());
+                    throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
+                }
+                // 先确认返回内容属于本次请求，再检查下游业务是否成功。
+                if (response_request_id != request_id)
+                {
+                    WRN("Excel 解析响应请求 ID 校验失败，请求 ID {}", request_id);
                     throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
                 }
                 if (error_code != 0)

@@ -9,6 +9,7 @@
 #include "utils.hpp"
 
 #include <brpc/controller.h>
+#include <brpc/closure_guard.h>
 #include <gflags/gflags.h>
 #include <gtest/gtest.h>
 #include <odb/mysql/exceptions.hxx>
@@ -221,6 +222,53 @@ namespace
         {
             EXPECT_EQ(error.Code(), code);
         }
+    }
+
+    // 按请求 ID 模拟两次解析调用的响应，验证真实 RPC 适配的响应校验。
+    class ParserReplyStub final : public chat2Data::ExcelParserService
+    {
+    public:
+        void GetWorksheets(google::protobuf::RpcController *, const chat2Data::GetWorksheetsRequest *request,
+                           chat2Data::GetWorksheetsResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            response->set_request_id(request->request_id() == "wrong-list" ? "other-request" : request->request_id());
+            response->add_worksheets("订单");
+        }
+
+        void ParseExcel(google::protobuf::RpcController *, const chat2Data::ParseExcelRequest *request,
+                        chat2Data::ParseExcelResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            response->set_request_id(request->request_id() == "wrong-parse" ? "other-request" : request->request_id());
+            response->add_worksheets()->set_name("订单");
+        }
+    };
+
+    TEST(FileDownstreamTest, ChecksRequestIdsOfBothParserCalls)
+    {
+        // 1. 启动本地解析 RPC。2. 注入错配的响应。3. 确认拒绝错配后正常响应仍可使用。
+        ParserReplyStub service;
+        brpc::Server server;
+        ASSERT_EQ(server.AddService(&service, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
+        ASSERT_EQ(server.Start(0, nullptr), 0);
+        auto channels = std::make_shared<SvcChannels>();
+        channels->setWatch("excelService");
+        channels->addNode("excelService", "127.0.0.1:" + std::to_string(server.listen_address().port));
+        auto downstream = MakeFileDownstream(channels, "excelService");
+        ExpectError(ErrorCode::FILE_DEPENDENCY_FAILED, [&]
+        {
+            downstream->ParseWorkbook("wrong-list", "group1/M00/test.xlsx");
+        });
+        ExpectError(ErrorCode::FILE_DEPENDENCY_FAILED, [&]
+        {
+            downstream->ParseWorkbook("wrong-parse", "group1/M00/test.xlsx");
+        });
+        const auto sheets = downstream->ParseWorkbook("matching-request", "group1/M00/test.xlsx");
+        ASSERT_EQ(sheets.size(), 1u);
+        EXPECT_EQ(sheets.front().name(), "订单");
+        server.Stop(0);
+        server.Join();
     }
 
     class FileServiceTest : public ::testing::Test

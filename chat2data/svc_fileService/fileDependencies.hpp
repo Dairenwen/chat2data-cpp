@@ -22,6 +22,10 @@ namespace chat2data
         std::function<bool(const std::string &)> remove;
     };
 
+    /**
+     * @brief 文件业务调用下游能力的内部 C++ 接口。
+     * @note 方法名按本地业务职责定义，RPC 名称及字段由对应服务的 proto 确定。生产适配器通过已有 RPC 完成跨服务调用，这里为了方便存储和AI子服务未实现时的测试，提供了占位实现
+     */
     class FileDownstream
     {
     public:
@@ -45,11 +49,13 @@ namespace chat2data
         /**
          * @brief 通过实际表名读取指定数据页。
          * @return 按导入顺序排列的列名、数据和总行数，总行数只统计数据行。
+         * @note 数据库服务接通时通过已有 GetTableData RPC 获取数据，再转换为 FilePreviewSheet。
          */
         virtual chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &file, const std::string &table_name, int page, int page_size) = 0;
 
         /**
          * @brief 检查所有存储节点上正在建立或已经建立的 SQLite 连接。
+         * @note 该内部方法的跨服务对接方案待确认，当前生产适配返回 FILE_DEPENDENCY_FAILED。
          */
         virtual bool HasSQLiteFileConnections(const FileInfoEntity &file) = 0;
 

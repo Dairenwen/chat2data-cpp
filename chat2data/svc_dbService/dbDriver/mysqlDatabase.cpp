@@ -545,7 +545,7 @@ namespace chat2data
                                               { return ch >= 128; }))
             return failed<QueryResult>(driverDetail::SQLRejected, "当前字符集的非 ASCII 内容请用参数传入");
 
-        // 例如 DELETE FROM orders WHERE id = ?。检查 SQL 后再发送，参数里的文本直接绑定为数据。
+        // 检查 SQL 后再发送，参数里的文本直接绑定为数据。
         const auto access = query ? SQLAccess::Read : SQLAccess::Write;
         if (const auto error = SQLValidator::Check(sql, SQLDialect::MySQL, access); !error.empty())
             return failed<QueryResult>(driverDetail::SQLRejected, std::string(error));

@@ -1,0 +1,364 @@
+syntax = "proto3";
+package chat2Data;
+option cc_generic_services = true;
+
+import "excelParseService.proto";
+
+// 数据库服务支持的连接类型。
+enum DatabaseType {
+  DATABASE_TYPE_UNKNOWN = 0; // 类型待指定，服务收到后返回参数错误。
+  DATABASE_TYPE_MYSQL   = 1;   // 连接 MySQL 服务器。
+  DATABASE_TYPE_SQLITE  = 2;  // 打开上传的 SQLite 数据库副本。
+}
+
+// 外部 MySQL 连接参数，超时和 TLS 使用数据库服务的运行配置。
+message MySQLDatabaseConfig {
+  string host     = 1;     // 服务器地址。
+  uint32 port     = 2;     // 端口号，范围为 1 至 65535。
+  string name     = 3;     // 数据库名称，与前端连接表单的 name 对应。
+  string username = 4; // 登录账号。
+  string password = 5; // 登录密码，空字符串交给目标数据库验证。
+  string charset  = 6; // 字符集，空值时由服务使用 utf8mb4。
+}
+
+// SQLite 原件由文件服务管理，数据库服务下载后打开独立副本。
+message SQLiteDatabaseConfig {
+  string file_id  = 1; // UploadSQLiteFile 返回的业务文件 ID。
+  bool   readonly = 2;  // true 表示只读，false 表示允许在副本上执行写操作。
+}
+
+// type 和选中的连接参数应指向同一种数据库。
+message DatabaseConfig {
+  DatabaseType type = 1; // 数据库类型。
+  oneof config {
+    MySQLDatabaseConfig  mysql_config  = 2;   // MySQL 服务器连接参数。
+    SQLiteDatabaseConfig sqlite_config = 3; // SQLite 业务文件和打开模式。
+  }
+}
+
+// 用于显式传递 SQL NULL，和空字符串、0 及 false 分别表达。
+enum DatabaseNullValue {
+  DATABASE_NULL_VALUE = 0; // 数据库空值。
+}
+
+// 参数按占位符顺序传入，业务层映射为驱动的 C++17 PreparedParam。
+message DatabaseSQLParam {
+  oneof value {
+    DatabaseNullValue null_value   = 1; // 映射为 std::monostate。
+    sint64            int_value    = 2;             // 映射为 std::int64_t。
+    double            double_value = 3;          // 映射为 double。
+    string            string_value = 4;          // 映射为 std::string，保留空字符串。
+    bool              bool_value   = 5;              // 映射为 bool，保留 false。
+  }
+}
+
+// 表、采样和 SQL 查询共用的数据行，各字段按结果列序排列。
+message DatabaseRow {
+  repeated string cells      = 1;      // 文本使用 UTF-8，二进制值使用 Base64，SQL NULL 的文本为空。
+  repeated bool   nulls      = 2;        // 与 cells 等长，true 表示该位置是 SQL NULL。
+  repeated string cell_types = 3; // 与 cells 等长，记录当前值的类型，如 INTEGER、TEXT、BLOB 或 DECIMAL。
+}
+
+// 列的实际定义，和 Excel 解析协议中的类型提示分别使用。
+message DatabaseColumnInfo {
+  string name     = 1;     // 实际列名。
+  string type     = 2;     // 数据库声明的类型，例如 BIGINT 或 VARCHAR(64)。
+  bool   nullable = 3;   // 该列是否允许 SQL NULL。
+  oneof default_value_presence {
+    string default_value = 4; // 数据库返回的默认值或表达式，字段存在表示已取得该信息。
+  }
+  oneof auto_increment_presence {
+    bool auto_increment = 5; // 字段存在表示已确认自增属性，false 表示普通列。
+  }
+  oneof declared_length_presence {
+    uint64 declared_length = 6; // 列声明的长度，字段存在表示数据库提供了该信息。
+  }
+}
+
+// 索引中的一项，例如复合索引里的第二列。
+message DatabaseIndexColumn {
+  oneof column_presence {
+    string name = 1; // 实际列名，表达式索引项可保留字段为空缺状态。
+  }
+}
+
+message DatabaseIndexInfo {
+  string                       name    = 1;                           // 索引名。
+  bool                         unique  = 2;                           // 是否为唯一索引。
+  repeated DatabaseIndexColumn columns = 3;  // 按索引定义的列序排列。
+}
+
+// 用于预览和 AI 数据准备的结构化表定义。
+message DatabaseTableSchema {
+  string                      table_name  = 1;                         // 请求范围内对外展示的原表名。
+  repeated DatabaseColumnInfo column_info = 2;   // 按表中列序排列的定义。
+  repeated string             primary_key = 3;               // 按复合主键中的位置排列的列名。
+  repeated DatabaseIndexInfo  indexes     = 4;        // 可取得的索引定义。
+  oneof comment_presence {
+    string comment = 5; // 表注释，字段存在表示数据库提供了该信息。
+  }
+}
+
+message DatabaseTableData {
+  repeated DatabaseRow rows         = 1; // 当前页的数据。
+  uint64               total_rows   = 2;         // 数据行总数。
+  uint32               current_page = 3;       // 当前页码，从 1 开始。
+  uint64               total_pages  = 4;        // 数据页总数，空表返回 1。
+  uint32               page_size    = 5;          // 实际使用的页容量。
+}
+
+// 建立连接，SQLite 的 file_id 由服务转交文件子服务核对归属及状态。
+message ConnectDatabaseRequest {
+  string         request_id = 1;        // 请求 ID，用于关联请求和日志。
+  string         session_id = 2;        // 发起操作的登录会话 ID。
+  string         user_id    = 3;           // 调用方鉴权得到的用户 ID。
+  DatabaseConfig database   = 4;  // 需要建立的数据库连接。
+}
+
+message ConnectDatabaseResult {
+  string connection_id = 1; // 建连成功后分配的连接 ID。
+}
+
+message ConnectDatabaseResponse {
+  string                request_id = 1;              // 对应的请求 ID。
+  int32                 error_code = 2;               // 业务错误码，0 表示成功。
+  string                error_msg  = 3;               // 错误描述，成功时为空。
+  ConnectDatabaseResult result     = 4;   // 成功时返回的连接标识。
+}
+
+// 按连接归属关闭连接，并清理对应的副本和临时资源。
+message DisconnectDatabaseRequest {
+  string request_id    = 1;     // 请求 ID。
+  string session_id    = 2;     // 发起操作的登录会话 ID。
+  string user_id       = 3;        // 调用方鉴权得到的用户 ID。
+  string connection_id = 4; // 用户建立的数据库连接 ID。
+}
+
+message DisconnectDatabaseResponse {
+  string request_id = 1; // 对应的请求 ID。
+  int32  error_code = 2;  // 业务错误码，0 表示成功。
+  string error_msg  = 3;  // 错误描述，成功时为空。
+}
+
+// 获取当前连接授权范围内的业务原表名。
+message ListTablesRequest {
+  string request_id    = 1;     // 请求 ID。
+  string session_id    = 2;     // 发起操作的登录会话 ID。
+  string user_id       = 3;        // 调用方鉴权得到的用户 ID。
+  string connection_id = 4; // 用户建立的数据库连接 ID。
+}
+
+message ListTablesResult {
+  repeated string table_list = 1; // 可访问的原表名，网关映射为 result.tableList。
+}
+
+message ListTablesResponse {
+  string           request_id = 1;    // 对应的请求 ID。
+  int32            error_code = 2;     // 业务错误码，0 表示成功。
+  string           error_msg  = 3;     // 错误描述，成功时为空。
+  ListTablesResult result     = 4; // 成功时返回的表列表。
+}
+
+// 获取原表或当前范围内的备份数据，列结构和数据来自同一张实际表。
+message GetTableDataRequest {
+  string request_id      = 1;     // 请求 ID。
+  string session_id      = 2;     // 发起操作的登录会话 ID。
+  string user_id         = 3;        // 调用方鉴权得到的用户 ID。
+  string connection_id   = 4; // 数据库连接 ID。
+  string table_name      = 5;    // 请求范围内的原表名。
+  bool   force_original  = 6;  // true 读取原表，false 优先读取当前范围内的备份。
+  uint32 page_number     = 7;   // 从 1 开始，0 取默认页码 1。
+  uint32 page_size       = 8;     // 0 取默认值 50，实际页容量范围为 1 至 100。
+  string file_id         = 9;       // Excel 场景的业务文件 ID。
+  string chat_session_id = 10; // Excel 场景的聊天会话 ID，用于区分备份。
+}
+
+message GetTableDataResult {
+  DatabaseTableSchema table_schema = 1; // 网关映射为 result.tableSchema。
+  DatabaseTableData   table_data   = 2;     // 网关映射为 result.tableData，与 tableSchema 并列。
+}
+
+message GetTableDataResponse {
+  string             request_id = 1;      // 对应的请求 ID。
+  int32              error_code = 2;       // 业务错误码，0 表示成功。
+  string             error_msg  = 3;       // 错误描述，成功时为空。
+  GetTableDataResult result     = 4; // 成功时返回的列结构及当页数据。
+}
+
+// AI 执行 SQL，Excel 通过用户、文件和聊天会话共同确定数据范围。
+message ExecuteSQLRequest {
+  string                    request_id      = 1;     // 请求 ID。
+  string                    session_id      = 2;     // 发起操作的登录会话 ID。
+  string                    user_id         = 3;        // 调用方鉴权得到的用户 ID。
+  string                    connection_id   = 4; // 普通连接 ID，Excel 场景使用内部 excel_default 连接。
+  string                    sql             = 5;           // 待检查并执行的单条 SQL。
+  string                    file_id         = 6;       // Excel 场景的业务文件 ID。
+  string                    chat_session_id = 7; // Excel 场景的聊天会话 ID。
+  repeated DatabaseSQLParam params          = 8; // 按 SQL 占位符出现的顺序排列，每项需选定一种值。
+}
+
+message ExecuteSQLResult {
+  repeated string      columns       = 1;      // 查询结果列名，按结果列序排列。
+  repeated string      column_types  = 2; // 查询结果列类型，与 columns 等长。
+  repeated DatabaseRow rows          = 3;    // 查询返回的数据行。
+  uint64               affected_rows = 4;         // 写入直接影响的行数。
+  bool                 is_query      = 5;                // true 表示查询结果，false 表示写入结果。
+}
+
+message ExecuteSQLResponse {
+  string           request_id = 1;   // 对应的请求 ID。
+  int32            error_code = 2;    // 业务错误码，0 表示成功。
+  string           error_msg  = 3;    // 错误描述，成功时为空。
+  ExecuteSQLResult result     = 4; // 成功时返回的查询或写入结果。
+}
+
+// 查询当前范围内已产生修改的原表，供页面切换原表和备份。
+message GetConnTempTablesRequest {
+  string request_id      = 1;     // 请求 ID。
+  string session_id      = 2;     // 发起操作的登录会话 ID。
+  string user_id         = 3;        // 调用方鉴权得到的用户 ID。
+  string connection_id   = 4; // 数据库连接 ID。
+  string file_id         = 5;       // Excel 场景的业务文件 ID。
+  string chat_session_id = 6; // Excel 场景的聊天会话 ID。
+}
+
+message GetConnTempTablesResult {
+  repeated string temp_tables       = 1; // 已修改的原表名，网关映射为顶层 tempTables。
+  bool            has_modifications = 2;      // 当前范围是否有已提交的修改，网关映射为顶层 hasModifications。
+}
+
+message GetConnTempTablesResponse {
+  string                  request_id = 1;       // 对应的请求 ID。
+  int32                   error_code = 2;        // 业务错误码，0 表示成功。
+  string                  error_msg  = 3;        // 错误描述，成功时为空。
+  GetConnTempTablesResult result     = 4; // 成功时返回的备份状态。
+}
+
+// AI 获取授权表的列、主键和索引，用于准备模型上下文。
+message GetTableStructRequest {
+  string request_id      = 1;     // 请求 ID。
+  string session_id      = 2;     // 发起操作的登录会话 ID。
+  string user_id         = 3;        // 调用方鉴权得到的用户 ID。
+  string connection_id   = 4; // 数据库连接 ID。
+  string table_name      = 5;    // 请求范围内的原表名。
+  string file_id         = 6;       // Excel 场景的业务文件 ID。
+  string chat_session_id = 7; // Excel 场景的聊天会话 ID。
+  bool   force_original  = 8;  // true 读取原表结构，false 优先读取当前范围内的备份结构。
+}
+
+message GetTableStructResult {
+  DatabaseTableSchema table_schema = 1; // 按列序排列的结构，AI 可据此生成文本描述。
+}
+
+message GetTableStructResponse {
+  string               request_id = 1;      // 对应的请求 ID。
+  int32                error_code = 2;       // 业务错误码，0 表示成功。
+  string               error_msg  = 3;       // 错误描述，成功时为空。
+  GetTableStructResult result     = 4; // 成功时返回的表结构。
+}
+
+// AI 获取少量数据样本，数据来源与本轮表结构保持一致。
+message GetSampleDataRequest {
+  string request_id      = 1;     // 请求 ID。
+  string session_id      = 2;     // 发起操作的登录会话 ID。
+  string user_id         = 3;        // 调用方鉴权得到的用户 ID。
+  string connection_id   = 4; // 数据库连接 ID。
+  string table_name      = 5;    // 请求范围内的原表名。
+  uint32 limit           = 6;         // 0 取默认值 5，最大采样数由服务配置校验。
+  string file_id         = 7;       // Excel 场景的业务文件 ID。
+  string chat_session_id = 8; // Excel 场景的聊天会话 ID。
+  bool   force_original  = 9;  // true 取原表样本，false 优先取当前范围内的备份样本。
+}
+
+message GetSampleDataResult {
+  repeated string      columns      = 1;      // 样本的列名，按结果列序排列。
+  repeated string      column_types = 2; // 样本的列类型，与 columns 等长。
+  repeated DatabaseRow rows         = 3;    // 实际取得的采样行。
+}
+
+message GetSampleDataResponse {
+  string              request_id = 1;     // 对应的请求 ID。
+  int32               error_code = 2;      // 业务错误码，0 表示成功。
+  string              error_msg  = 3;      // 错误描述，成功时为空。
+  GetSampleDataResult result     = 4; // 成功时返回的采样数据。
+}
+
+// 文件子服务一次提交整组工作表，默认连接及实际表名由数据库服务管理。
+message ImportExcelDataRequest {
+  string                 request_id   = 1;     // 请求 ID。
+  string                 session_id   = 2;     // 发起操作的登录会话 ID。
+  string                 user_id      = 3;        // 调用方鉴权得到的用户 ID，用于核对文件归属。
+  string                 file_id      = 4;       // 当前业务文件 ID。
+  string                 fdfs_file_id = 5;  // 本次上传原件的 FastDFS ID，用于核对导入批次。
+  repeated WorksheetData worksheets   = 6; // 按工作簿顺序排列，直接复用 Excel 解析结果。
+}
+
+message ImportedWorksheet {
+  string worksheet_name = 1; // 工作表原名。
+  string table_name     = 2;     // 本批次分配的实际表名。
+  uint64 imported_rows  = 3;  // 实际导入的数据行数，表头由列定义表达。
+}
+
+message ImportExcelDataResult {
+  repeated ImportedWorksheet worksheets = 1; // 按请求顺序排列的整批导入结果。
+}
+
+message ImportExcelDataResponse {
+  string                request_id = 1;     // 对应的请求 ID。
+  int32                 error_code = 2;      // 业务错误码，0 表示整批导入成功。
+  string                error_msg  = 3;      // 错误描述，成功时为空。
+  ImportExcelDataResult result     = 4; // 整批完成后返回，映射由文件子服务保存。
+}
+
+// 按文件和原件批次清理动态表及备份，具体表名由服务从记录中取得。
+message DropTableExcelRequest {
+  string request_id   = 1;    // 请求 ID。
+  string session_id   = 2;    // 发起操作的登录会话 ID。
+  string user_id      = 3;       // 调用方鉴权得到的用户 ID。
+  string file_id      = 4;      // 待清理的业务文件 ID。
+  string fdfs_file_id = 5; // 待清理上传批次的原件 ID。
+}
+
+message DropTableExcelResponse {
+  string request_id = 1; // 对应的请求 ID。
+  int32  error_code = 2;  // 业务错误码，0 表示本批动态表及备份已清理完成。
+  string error_msg  = 3;  // 错误描述，成功时为空。
+}
+
+// 内部资源回收调用方按用户清理普通连接，默认连接随数据库服务退出释放。
+message DeleteUserAllConnRequest {
+  string request_id = 1; // 请求 ID。
+  string session_id = 2; // 发起清理的登录会话 ID，内部生命周期清理可为空。
+  string user_id    = 3;    // 可信调用方指定的目标用户 ID。
+}
+
+message DeleteUserAllConnResponse {
+  string request_id = 1; // 对应的请求 ID。
+  int32  error_code = 2;  // 业务错误码，0 表示目标用户的普通连接已清理完成。
+  string error_msg  = 3;  // 错误描述，成功时为空。
+}
+
+service DatabaseService {
+  // 建立 MySQL 连接或打开上传的 SQLite 副本。
+  rpc ConnectDatabase(ConnectDatabaseRequest) returns (ConnectDatabaseResponse);
+  // 关闭指定用户连接并清理相关资源。
+  rpc DisconnectDatabase(DisconnectDatabaseRequest) returns (DisconnectDatabaseResponse);
+  // 获取当前连接可以访问的原表名列表。
+  rpc ListTables(ListTablesRequest) returns (ListTablesResponse);
+  // 获取指定原表或备份的一页数据及列结构。
+  rpc GetTableData(GetTableDataRequest) returns (GetTableDataResponse);
+  // 校验并执行单条 SQL，返回查询数据或写入结果。
+  rpc ExecuteSQL(ExecuteSQLRequest) returns (ExecuteSQLResponse);
+  // 获取当前连接或 Excel 聊天范围内的备份状态。
+  rpc GetConnTempTables(GetConnTempTablesRequest) returns (GetConnTempTablesResponse);
+  // 获取 AI 数据准备所需的表结构。
+  rpc GetTableStruct(GetTableStructRequest) returns (GetTableStructResponse);
+  // 获取 AI 数据准备所需的少量样本。
+  rpc GetSampleData(GetSampleDataRequest) returns (GetSampleDataResponse);
+  // 把同一 Excel 原件解析得到的工作表整批导入。
+  rpc ImportExcelData(ImportExcelDataRequest) returns (ImportExcelDataResponse);
+  // 清理指定文件和原件批次的动态表及备份。
+  rpc DropTableExcel(DropTableExcelRequest) returns (DropTableExcelResponse);
+  // 清理指定用户的普通数据库连接。
+  rpc DeleteUserAllConn(DeleteUserAllConnRequest) returns (DeleteUserAllConnResponse);
+}

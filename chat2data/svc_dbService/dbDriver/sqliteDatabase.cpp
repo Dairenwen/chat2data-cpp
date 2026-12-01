@@ -268,7 +268,7 @@ namespace chat2data
         if (sql.empty() || sql.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) || sql.find('\0') != std::string_view::npos)
             return failed<QueryResult>(driverDetail::InvalidInput, "SQLite 语句为空、过长或包含 NUL");
 
-        // 例如 UPDATE orders SET paid = ? WHERE id = ?。准备语句之前先检查操作类型和语句范围。
+        // 准备语句之前先检查操作类型和语句范围，这里在驱动层执行安全检查，防止 SQL 注入，业务层只允许传入参数
         const auto access = query ? SQLAccess::Read : SQLAccess::Write;
         if (const auto error = SQLValidator::Check(sql, SQLDialect::SQLite, access); !error.empty())
             return failed<QueryResult>(driverDetail::SQLRejected, std::string(error));
