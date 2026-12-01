@@ -6,7 +6,7 @@
 
 namespace
 {
-    using namespace chat2Data;
+    using namespace chat2data;
 
     class SessionManagerTest : public user_data_test::DataTestFixture
     {

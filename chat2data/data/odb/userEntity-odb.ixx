@@ -10,15 +10,15 @@ namespace odb
   //
 
   inline
-  access::object_traits< ::chat2Data::UserEntity >::id_type
-  access::object_traits< ::chat2Data::UserEntity >::
+  access::object_traits< ::chat2data::UserEntity >::id_type
+  access::object_traits< ::chat2data::UserEntity >::
   id (const object_type& o)
   {
     return o.id;
   }
 
   inline
-  void access::object_traits< ::chat2Data::UserEntity >::
+  void access::object_traits< ::chat2data::UserEntity >::
   callback (database& db, object_type& x, callback_event e)
   {
     ODB_POTENTIALLY_UNUSED (db);
@@ -27,7 +27,7 @@ namespace odb
   }
 
   inline
-  void access::object_traits< ::chat2Data::UserEntity >::
+  void access::object_traits< ::chat2data::UserEntity >::
   callback (database& db, const object_type& x, callback_event e)
   {
     ODB_POTENTIALLY_UNUSED (db);
@@ -42,7 +42,7 @@ namespace odb
   //
 
   inline
-  void access::object_traits_impl< ::chat2Data::UserEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::UserEntity, id_mysql >::
   erase (database& db, const object_type& obj)
   {
     callback (db, obj, callback_event::pre_erase);
@@ -51,7 +51,7 @@ namespace odb
   }
 
   inline
-  void access::object_traits_impl< ::chat2Data::UserEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::UserEntity, id_mysql >::
   load_ (statements_type& sts,
          object_type& obj,
          bool)

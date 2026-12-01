@@ -2,7 +2,7 @@
 
 #include "sessionData.hpp"
 
-namespace chat2Data
+namespace chat2data
 {
     // 编排登录会话的持久化、旁路缓存和延迟双删。
     class SessionManager

@@ -40,17 +40,17 @@ namespace odb
   // FileOperationLock
   //
   template <>
-  struct class_traits< ::chat2Data::FileOperationLock >
+  struct class_traits< ::chat2data::FileOperationLock >
   {
     static const class_kind kind = class_view;
   };
 
   template <>
-  class access::view_traits< ::chat2Data::FileOperationLock >
+  class access::view_traits< ::chat2data::FileOperationLock >
   {
     public:
-    typedef ::chat2Data::FileOperationLock view_type;
-    typedef ::chat2Data::FileOperationLock* pointer_type;
+    typedef ::chat2data::FileOperationLock view_type;
+    typedef ::chat2data::FileOperationLock* pointer_type;
 
     static void
     callback (database&, view_type&, callback_event);
@@ -70,8 +70,8 @@ namespace odb
   // FileOperationLock
   //
   template <>
-  class access::view_traits_impl< ::chat2Data::FileOperationLock, id_mysql >:
-    public access::view_traits< ::chat2Data::FileOperationLock >
+  class access::view_traits_impl< ::chat2data::FileOperationLock, id_mysql >:
+    public access::view_traits< ::chat2data::FileOperationLock >
   {
     public:
     struct image_type
@@ -113,8 +113,8 @@ namespace odb
   };
 
   template <>
-  class access::view_traits_impl< ::chat2Data::FileOperationLock, id_common >:
-    public access::view_traits_impl< ::chat2Data::FileOperationLock, id_mysql >
+  class access::view_traits_impl< ::chat2data::FileOperationLock, id_common >:
+    public access::view_traits_impl< ::chat2data::FileOperationLock, id_mysql >
   {
   };
 }

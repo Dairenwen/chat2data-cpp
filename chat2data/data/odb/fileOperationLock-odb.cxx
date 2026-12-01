@@ -29,7 +29,7 @@ namespace odb
   // FileOperationLock
   //
 
-  bool access::view_traits_impl< ::chat2Data::FileOperationLock, id_mysql >::
+  bool access::view_traits_impl< ::chat2data::FileOperationLock, id_mysql >::
   grow (image_type& i,
         my_bool* t)
   {
@@ -45,7 +45,7 @@ namespace odb
     return grew;
   }
 
-  void access::view_traits_impl< ::chat2Data::FileOperationLock, id_mysql >::
+  void access::view_traits_impl< ::chat2data::FileOperationLock, id_mysql >::
   bind (MYSQL_BIND* b,
         image_type& i)
   {
@@ -65,7 +65,7 @@ namespace odb
     n++;
   }
 
-  void access::view_traits_impl< ::chat2Data::FileOperationLock, id_mysql >::
+  void access::view_traits_impl< ::chat2data::FileOperationLock, id_mysql >::
   init (view_type& o,
         const image_type& i,
         database* db)
@@ -89,8 +89,8 @@ namespace odb
     }
   }
 
-  result< access::view_traits_impl< ::chat2Data::FileOperationLock, id_mysql >::view_type >
-  access::view_traits_impl< ::chat2Data::FileOperationLock, id_mysql >::
+  result< access::view_traits_impl< ::chat2data::FileOperationLock, id_mysql >::view_type >
+  access::view_traits_impl< ::chat2data::FileOperationLock, id_mysql >::
   query (database& db, const query_base_type& q)
   {
     using namespace mysql;

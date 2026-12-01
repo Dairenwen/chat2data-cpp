@@ -2,9 +2,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Json
 {
@@ -16,7 +18,7 @@ namespace sw::redis
     class Redis;
 }
 
-namespace chat2Data
+namespace chat2data
 {
     class Utils
     {
@@ -104,5 +106,80 @@ namespace chat2Data
          * @note 键存在但缺少 data 字段时抛出缓存格式异常。
          */
         static std::optional<std::string> ReadCache(sw::redis::Redis &redis, const std::string &key);
+    };
+
+    enum class SQLDialect
+    {
+        MySQL,
+        SQLite
+    };
+    enum class SQLAccess
+    {
+        Read,
+        Write
+    };
+
+    class SQLValidator
+    {
+    public:
+        enum class Kind
+        {
+            Word,   // 普通单词
+            Quoted, // 引用/反引号/方括号
+            Symbol  // 单字符符号
+        };
+
+        struct Token
+        {
+            Kind kind;
+            std::string text;
+
+            /**
+             * @brief 判断词或符号是否与指定内容相同。
+             * @param value 已转为 ASCII 小写的比较内容。
+             */
+            bool is(std::string_view value) const;
+        };
+
+        /**
+         * @brief 判断字符是否可以作为 SQL 单词的一部分。
+         * @param ch 原始字符字节，中文等多字节字符按原字节保留。
+         */
+        static bool isWord(unsigned char ch);
+
+        /**
+         * @brief 判断内容是否属于给定集合。
+         * @param text 待比较的内容。
+         * @param choices 可接受的内容列表，按原值精确比较。
+         */
+        static bool oneOf(std::string_view text, std::initializer_list<std::string_view> choices);
+
+        /**
+         * @brief 从开头的引号读取一整段引用内容。
+         * @param sql 首字符为单引号、双引号、反引号或 SQLite 方括号的文本。
+         * @param mysql 是否采用 MySQL 引用规则。
+         * @param tokens 成功时追加一个引用词，并推进 sql。
+         * @return 引用完整且符合当前检查规则时返回 true。
+         */
+        static bool readQuoted(std::string_view &sql, bool mysql, std::vector<Token> &tokens);
+
+        /**
+         * @brief 按数据库规则读取单条 SQL 中的词、引用内容和符号。
+         * @param sql 原始语句。
+         * @param mysql 是否采用 MySQL 的注释和引用规则。
+         * @param tokens 接收结果，调用时清空旧内容，通过后再使用。
+         * @return 通过时为空，失败时返回固定的错误说明。
+         * @note 结果持有自己的文本，ASCII 字母统一转为小写。
+         */
+        static std::string_view tokenize(std::string_view sql, bool mysql, std::vector<Token> &tokens);
+
+        /**
+         * @brief 检查驱动支持的单条 SQL，发现受限操作时给出原因。
+         * @param sql 要交给数据库的语句，数据值通过占位符绑定。
+         * @param dialect 数据库使用的引用和注释规则。
+         * @param access 查询或写入入口。
+         * @return 通过时为空，拒绝时为固定错误说明。
+         */
+        static std::string_view Check(std::string_view sql, SQLDialect dialect, SQLAccess access);
     };
 }

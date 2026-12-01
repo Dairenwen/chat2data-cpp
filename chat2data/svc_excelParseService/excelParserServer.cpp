@@ -16,9 +16,9 @@ namespace chat2data
 {
     namespace
     {
-        using chat2Data::Chat2DataException;
-        using chat2Data::ErrorCode;
-        using chat2Data::Utils;
+        using chat2data::Chat2DataException;
+        using chat2data::ErrorCode;
+        using chat2data::Utils;
 
         // 检查服务器配置参数，避免启动后失败
         void ValidateConfig(const ExcelParserServerConfig &config)

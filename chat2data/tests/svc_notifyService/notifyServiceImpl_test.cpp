@@ -18,7 +18,7 @@ DEFINE_string(smtp_recipient, "1962478161@qq.com", "真实 SMTP 测试的收件�
 
 namespace
 {
-    using namespace chat2Data;
+    using namespace chat2data;
     using notify_test::DecodePart;
     using notify_test::LocalSmtpReceiver;
     constexpr char kRecipient[] = "1962478161@qq.com";
@@ -47,11 +47,11 @@ namespace
         }
 
         template <typename Request, typename Response>
-        void Call(void (NotifyService_Stub::*method)(google::protobuf::RpcController *, const Request *,
+        void Call(void (chat2Data::NotifyService_Stub::*method)(google::protobuf::RpcController *, const Request *,
                                                      Response *, google::protobuf::Closure *),
-                  const Request &request, ErrorCode expected)
+                  const Request &request, chat2data::ErrorCode expected)
         {
-            NotifyService_Stub stub(&_channel);
+            chat2Data::NotifyService_Stub stub(&_channel);
             brpc::Controller controller;
             Response response;
             (stub.*method)(&controller, &request, &response, nullptr);
@@ -59,7 +59,7 @@ namespace
             ASSERT_FALSE(controller.Failed()) << controller.ErrorText();
             EXPECT_EQ(response.request_id(), request.request_id());
             EXPECT_EQ(response.error_code(), static_cast<int>(expected));
-            EXPECT_EQ(response.error_msg(), expected == ErrorCode::SUCCESS ? "" : error2String(expected));
+            EXPECT_EQ(response.error_msg(), expected == chat2data::ErrorCode::SUCCESS ? "" : chat2data::error2String(expected));
         }
 
     private:
@@ -120,11 +120,11 @@ namespace
     {
         auto wire = std::async(std::launch::async, [&]
                                { return _smtp.Receive(true); });
-        SendVerifyCodeRequest request;
+        chat2Data::SendVerifyCodeRequest request;
         request.set_request_id("verify-code");
         request.set_email(kRecipient);
         request.set_verify_code("000123");
-        Call(&NotifyService_Stub::SendVerifyCode, request, ErrorCode::SUCCESS);
+        Call(&chat2Data::NotifyService_Stub::SendVerifyCode, request, chat2data::ErrorCode::SUCCESS);
 
         const auto message = wire.get();
         EXPECT_NE(message.find("To: " + request.email()), std::string::npos);
@@ -139,7 +139,7 @@ namespace
     {
         auto wire = std::async(std::launch::async, [&]
                                { return _smtp.Receive(true); });
-        SendEmailRequest request;
+        chat2Data::SendEmailRequest request;
         request.set_request_id("report");
         request.set_to_email(kRecipient);
         request.set_subject("分析报告");
@@ -152,7 +152,7 @@ namespace
         attachment->set_filename("report.csv");
         attachment->set_data("name,value\nitem,42\n");
         attachment->set_content_type("text/csv");
-        Call(&NotifyService_Stub::SendEmail, request, ErrorCode::SUCCESS);
+        Call(&chat2Data::NotifyService_Stub::SendEmail, request, chat2data::ErrorCode::SUCCESS);
 
         const auto message = wire.get();
         EXPECT_EQ(DecodePart(message, "Content-Type: text/html"), request.content());
@@ -167,63 +167,63 @@ namespace
     {
         auto wire = std::async(std::launch::async, [&]
                                { return _smtp.Receive(false); });
-        SendEmailRequest request;
+        chat2Data::SendEmailRequest request;
         request.set_request_id("rejected-report");
         request.set_to_email(kRecipient);
         request.set_subject("报告");
         request.set_content("<p>结果</p>");
-        Call(&NotifyService_Stub::SendEmail, request, ErrorCode::NOTIFY_SEND_FAILED);
+        Call(&chat2Data::NotifyService_Stub::SendEmail, request, chat2data::ErrorCode::NOTIFY_SEND_FAILED);
         EXPECT_FALSE(wire.get().empty());
     }
 
     // 业务拒绝无效验证码和附件头，RPC 仍返回原始请求 ID。
     TEST_F(NotifyServiceTest, RejectsInvalidInputs)
     {
-        SendVerifyCodeRequest code;
+        chat2Data::SendVerifyCodeRequest code;
         code.set_request_id("invalid-code");
         code.set_email(kRecipient);
         code.set_verify_code("12345A");
-        Call(&NotifyService_Stub::SendVerifyCode, code, ErrorCode::NOTIFY_INVALID_INPUT);
+        Call(&chat2Data::NotifyService_Stub::SendVerifyCode, code, chat2data::ErrorCode::NOTIFY_INVALID_INPUT);
 
-        SendEmailRequest report;
+        chat2Data::SendEmailRequest report;
         report.set_request_id("invalid-report");
         report.set_to_email(kRecipient);
         report.set_subject("报告");
         report.add_attachments()->set_filename(std::string("bad\0name", 8));
-        Call(&NotifyService_Stub::SendEmail, report, ErrorCode::NOTIFY_INVALID_INPUT);
+        Call(&chat2Data::NotifyService_Stub::SendEmail, report, chat2data::ErrorCode::NOTIFY_INVALID_INPUT);
     }
 
     // 两类邮件共用收件地址校验，格式错误在 SMTP 投递前返回。
     TEST_F(NotifyServiceTest, RejectsMalformedRecipientForBothMailTypes)
     {
-        SendVerifyCodeRequest code;
+        chat2Data::SendVerifyCodeRequest code;
         code.set_request_id("invalid-recipient-code");
         code.set_email("alice@example。test");
         code.set_verify_code("123456");
-        Call(&NotifyService_Stub::SendVerifyCode, code, ErrorCode::NOTIFY_INVALID_INPUT);
+        Call(&chat2Data::NotifyService_Stub::SendVerifyCode, code, chat2data::ErrorCode::NOTIFY_INVALID_INPUT);
 
-        SendEmailRequest report;
+        chat2Data::SendEmailRequest report;
         report.set_request_id("invalid-recipient-mail");
         report.set_to_email("alice@invalid..example.test");
         report.set_subject("报告");
         report.set_content("<p>结果</p>");
-        Call(&NotifyService_Stub::SendEmail, report, ErrorCode::NOTIFY_INVALID_INPUT);
+        Call(&chat2Data::NotifyService_Stub::SendEmail, report, chat2data::ErrorCode::NOTIFY_INVALID_INPUT);
     }
 
     // 通过真实 QQ SMTP 发送现有 HTML 模板渲染的验证码邮件。
     TEST_F(NotifyServiceLiveTest, SendsVerificationCode)
     {
-        SendVerifyCodeRequest request;
+        chat2Data::SendVerifyCodeRequest request;
         request.set_request_id("live-verify-code");
         request.set_email(Recipient());
         request.set_verify_code("000123");
-        Call(&NotifyService_Stub::SendVerifyCode, request, ErrorCode::SUCCESS);
+        Call(&chat2Data::NotifyService_Stub::SendVerifyCode, request, chat2data::ErrorCode::SUCCESS);
     }
 
     // 通过真实 QQ SMTP 发送 HTML 邮件和附件，并断言服务已收到 SMTP 确认。
     TEST_F(NotifyServiceLiveTest, SendsHtmlWithAttachment)
     {
-        SendEmailRequest request;
+        chat2Data::SendEmailRequest request;
         request.set_request_id("live-html-mail");
         request.set_to_email(Recipient());
         request.set_subject("[Chat2Data SMTP 测试] 普通邮件");
@@ -232,7 +232,7 @@ namespace
         attachment->set_filename("chat2data-smtp-test.txt");
         attachment->set_content_type("text/plain");
         attachment->set_data("Chat2Data SMTP integration test\n");
-        Call(&NotifyService_Stub::SendEmail, request, ErrorCode::SUCCESS);
+        Call(&chat2Data::NotifyService_Stub::SendEmail, request, chat2data::ErrorCode::SUCCESS);
     }
 }
 

@@ -15,8 +15,8 @@
 
 namespace chat2data
 {
-    using chat2Data::Chat2DataException;
-    using chat2Data::ErrorCode;
+    using chat2data::Chat2DataException;
+    using chat2data::ErrorCode;
 
     namespace
     {
@@ -77,8 +77,8 @@ namespace chat2data
 
     std::unique_ptr<UserServer> UserServerBuilder::Build() const
     {
-        const auto notify_rpc_timeout_ms = _notify_rpc_timeout_ms.value_or(chat2Data::kDefaultNotifyRpcTimeoutMs);
-        if (!chat2Data::Utils::IsValidPort(_port) || notify_rpc_timeout_ms <= 0)
+        const auto notify_rpc_timeout_ms = _notify_rpc_timeout_ms.value_or(chat2data::kDefaultNotifyRpcTimeoutMs);
+        if (!chat2data::Utils::IsValidPort(_port) || notify_rpc_timeout_ms <= 0)
             throw Chat2DataException(ErrorCode::USER_SERVER_CONFIG_INVALID);
 
         if (_registry_address.empty() || _etcd_address.empty() || _service_address.empty() ||
@@ -115,11 +115,11 @@ namespace chat2data
                 }
             });
         auto provider = std::make_unique<SvcProvider>(_registry_address, _service_name, _service_address);
-        auto sessions = std::make_shared<chat2Data::SessionData>(database, redis);
-        auto business = std::make_shared<chat2Data::UserBusiness>(
-            std::make_shared<chat2Data::SessionManager>(sessions),
-            std::make_shared<chat2Data::UserData>(database, redis),
-            std::make_shared<chat2Data::VerifyCodeData>(redis), channels, _watched_service, notify_rpc_timeout_ms);
+        auto sessions = std::make_shared<chat2data::SessionData>(database, redis);
+        auto business = std::make_shared<chat2data::UserBusiness>(
+            std::make_shared<chat2data::SessionManager>(sessions),
+            std::make_shared<chat2data::UserData>(database, redis),
+            std::make_shared<chat2data::VerifyCodeData>(redis), channels, _watched_service, notify_rpc_timeout_ms);
         auto service = std::make_unique<UserServiceImpl>(std::move(business));
         // 必须在堆上构造 UserServer 对象
         auto server = std::unique_ptr<UserServer>(

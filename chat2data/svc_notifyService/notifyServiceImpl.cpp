@@ -12,7 +12,7 @@ namespace chat2data
 {
     namespace
     {
-        using chat2Data::ErrorCode;
+        using chat2data::ErrorCode;
         using Clock = std::chrono::steady_clock;
 
         ErrorCode WaitForSend(std::future<bool> result, std::chrono::milliseconds timeout)
@@ -47,7 +47,7 @@ namespace chat2data
                 {
                     code = WaitForSend(submit(), timeout);
                 }
-                catch (const chat2Data::Chat2DataException &error)
+                catch (const chat2data::Chat2DataException &error)
                 {
                     // 保留业务层定义的参数错误码。
                     code = error.Code();
@@ -61,7 +61,7 @@ namespace chat2data
 
             response.set_request_id(request.request_id());
             response.set_error_code(static_cast<int>(code));
-            response.set_error_msg(code == ErrorCode::SUCCESS ? "" : chat2Data::error2String(code));
+            response.set_error_msg(code == ErrorCode::SUCCESS ? "" : chat2data::error2String(code));
             // 通过方法、请求 ID 和错误码定位问题，邮件内容仅用于投递。
             if (code != ErrorCode::SUCCESS)
                 WRN("RPC {} 失败，请求 ID {}，错误码 {}", method, request.request_id(), static_cast<int>(code));

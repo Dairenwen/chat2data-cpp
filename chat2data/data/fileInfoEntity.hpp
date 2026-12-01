@@ -6,7 +6,7 @@
 #include <odb/core.hxx>
 #include <odb/nullable.hxx>
 
-namespace chat2Data
+namespace chat2data
 {
         // 文件记录保存原件定位信息和上传、删除的处理状态。
 #pragma db object table("tbl_fileInfo") options("DEFAULT CHARACTER SET utf8mb4")

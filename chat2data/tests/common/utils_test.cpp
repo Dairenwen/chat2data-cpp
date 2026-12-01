@@ -11,8 +11,8 @@
 int main()
 {
     const std::regex format("[0-9a-f]{4}-[0-9a-f]{8}-[0-9a-f]{4}");
-    const std::string first = chat2Data::Utils::GenerateUUID();
-    const std::string second = chat2Data::Utils::GenerateUUID();
+    const std::string first = chat2data::Utils::GenerateUUID();
+    const std::string second = chat2data::Utils::GenerateUUID();
     if (!std::regex_match(first, format) || !std::regex_match(second, format) ||
         first.substr(14) != "0000" || second.substr(14) != "0001")
     {
@@ -30,7 +30,7 @@ int main()
                              {
                                 for (int j = 0; j < per_thread; ++j)
                                 {
-                                    values[i * per_thread + j] = chat2Data::Utils::GenerateUUID();
+                                    values[i * per_thread + j] = chat2data::Utils::GenerateUUID();
                                 } });
     }
     for (auto &thread : threads)

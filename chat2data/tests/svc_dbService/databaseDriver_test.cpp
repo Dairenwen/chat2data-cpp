@@ -1,11 +1,14 @@
 #include "databaseFactory.hpp"
 #include "databaseFlags.hpp"
+#include "driverDetail.hpp"
 
 #include <gflags/gflags.h>
 #include <gtest/gtest.h>
+#include <mysql.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <string>
 
@@ -67,11 +70,31 @@ namespace
 
         void TearDown() override
         {
-            if (_ownsTable)
+            if (!_ownsTable)
+                return;
+
+            // 测试管理连接只用来清理本用例创建的表。驱动的执行入口会拒绝 DROP TABLE。
+            // mysql_init 创建连接句柄，mysql_close 在离开作用域时释放它。
+            const std::unique_ptr<MYSQL, decltype(&mysql_close)> cleanup(mysql_init(nullptr), mysql_close);
+            ASSERT_NE(cleanup, nullptr);
+            const std::array<mysql_ssl_mode, 5> tlsModes{SSL_MODE_DISABLED, SSL_MODE_PREFERRED, SSL_MODE_REQUIRED,
+                                                         SSL_MODE_VERIFY_CA, SSL_MODE_VERIFY_IDENTITY};
+            const auto tlsMode = tlsModes.at(static_cast<std::size_t>(_config.tlsMode));
+            // mysql_options 沿用测试连接的 TCP、建连时限和 TLS 设置。
+            const unsigned int protocol = MYSQL_PROTOCOL_TCP;
+            ASSERT_EQ(mysql_options(cleanup.get(), MYSQL_OPT_PROTOCOL, &protocol), 0);
+            ASSERT_EQ(mysql_options(cleanup.get(), MYSQL_OPT_CONNECT_TIMEOUT, &_config.connectTimeoutSeconds), 0);
+            ASSERT_EQ(mysql_options(cleanup.get(), MYSQL_OPT_SSL_MODE, &tlsMode), 0);
+            if (!_config.tlsCaFile.empty())
             {
-                // 例如 DROP TABLE driver_orders_42，仅清理本用例创建的表。
-                EXPECT_TRUE(succeeded(_db->executeModify("DROP TABLE " + _db->quoteIdentifier(_table))));
+                ASSERT_EQ(mysql_options(cleanup.get(), MYSQL_OPT_SSL_CA, _config.tlsCaFile.c_str()), 0);
             }
+            // mysql_real_connect 连接同一个测试库。mysql_query 只执行由测试生成的清理语句。
+            ASSERT_NE(mysql_real_connect(cleanup.get(), _config.host.c_str(), _config.username.c_str(),
+                                         _config.password.c_str(), _config.database.c_str(), _config.port, nullptr, 0),
+                      nullptr);
+            const auto sql = "DROP TABLE " + _db->quoteIdentifier(_table);
+            EXPECT_EQ(mysql_query(cleanup.get(), sql.c_str()), 0);
         }
 
         DatabaseFactory _factory;
@@ -116,7 +139,7 @@ namespace
         ASSERT_EQ(page.rowCount(), 2u);
         EXPECT_EQ(page.columnNames, (std::vector<std::string>{"id", "buyer", "note", "total", "paid"}));
         EXPECT_EQ(page.rowAt(0), (ResultRow{std::int64_t{101}, std::string("张三"), std::monostate{},
-                                          28.5, std::int64_t{0}}));
+                                            28.5, std::int64_t{0}}));
         EXPECT_EQ(page.rowAt(1)[2], CellValue(note));
 
         // 例如 UPDATE orders SET paid = ? WHERE id = ?。第一笔操作回滚，确认保存后再提交。
@@ -148,11 +171,45 @@ namespace
         EXPECT_EQ(order.rowCount(), 0u);
     }
 
+    void checkSqlGuard(IDatabase &db)
+    {
+        // 只在临时表上验证，连接关闭后自动清理。
+        ASSERT_TRUE(succeeded(db.executeModify(
+            "CREATE TEMPORARY TABLE guard_orders (id INT PRIMARY KEY, note VARCHAR(80))")));
+        ASSERT_TRUE(succeeded(db.executeModify("INSERT INTO guard_orders VALUES (?, ?)", {std::int64_t{1}, std::string("提醒：DROP TABLE；保留订单")})));
+
+        const auto checkRejected = [](const QueryResult &result)
+        {
+            ASSERT_TRUE(result.error.has_value());
+            EXPECT_EQ(result.error->code, driverDetail::SQLRejected);
+        };
+        checkRejected(db.executeModify("/* 清理命令 */ dRoP TABLE guard_orders"));
+        checkRejected(db.executeModify("TRUNCATE TABLE guard_orders"));
+        checkRejected(db.executeModify("DELETE FROM guard_orders"));
+        checkRejected(db.executeModify("UPDATE guard_orders SET note = ?", {std::string("全部修改")}));
+        checkRejected(db.executeQuery("UPDATE guard_orders SET note = '修改' WHERE id = 1"));
+        checkRejected(db.executeQuery("SELECT id FROM guard_orders; SELECT 1"));
+
+        const auto result = db.executeQuery("SELECT note, 'DROP TABLE; 示例文字' FROM guard_orders WHERE id = ?", {std::int64_t{1}});
+        ASSERT_TRUE(succeeded(result));
+        ASSERT_EQ(result.rowCount(), 1u);
+        EXPECT_EQ(result.rowAt(0)[0], CellValue(std::string("提醒：DROP TABLE；保留订单")));
+    }
+
+    TEST_F(SQLiteDriver, KeepsOrdersWhenSqlIsRejected)
+    {
+        checkSqlGuard(*_db);
+    }
+
+    TEST_F(MySQLDriver, KeepsOrdersWhenSqlIsRejected)
+    {
+        checkSqlGuard(*_db);
+    }
+
     TEST_F(SQLiteDriver, WritesOrdersThenReopensForReadOnlyPreview)
     {
         const auto table = _db->quoteIdentifier("订单");
-        ASSERT_TRUE(succeeded(_db->executeModify("CREATE TABLE " + table
-                    + " (id INTEGER PRIMARY KEY, buyer VARCHAR(40) NOT NULL, note TEXT, total REAL, paid INTEGER)")));
+        ASSERT_TRUE(succeeded(_db->executeModify("CREATE TABLE " + table + " (id INTEGER PRIMARY KEY, buyer VARCHAR(40) NOT NULL, note TEXT, total REAL, paid INTEGER)")));
         checkOrderOperations(*_db, table);
 
         // 例如 PRAGMA main.table_xinfo('订单')。预览先取得列定义，再读取已保存的行。
@@ -213,9 +270,8 @@ namespace
         ASSERT_TRUE(succeeded(connection));
         _table = "driver_orders_" + std::get<std::string>(connection.rowAt(0)[0]);
         const auto table = _db->quoteIdentifier(_table);
-        ASSERT_TRUE(succeeded(_db->executeModify("CREATE TABLE " + table
-                    + " (id BIGINT PRIMARY KEY, buyer VARCHAR(40) NOT NULL, note TEXT, total DOUBLE, paid BOOLEAN, "
-                      "KEY by_buyer (buyer)) ENGINE=InnoDB COMMENT='订单预览'")));
+        ASSERT_TRUE(succeeded(_db->executeModify("CREATE TABLE " + table + " (id BIGINT PRIMARY KEY, buyer VARCHAR(40) NOT NULL, note TEXT, total DOUBLE, paid BOOLEAN, "
+                                                                           "KEY by_buyer (buyer)) ENGINE=InnoDB COMMENT='订单预览'")));
         _ownsTable = true;
         checkOrderOperations(*_db, table);
 
@@ -230,13 +286,14 @@ namespace
         ASSERT_EQ(info.value.columns.size(), 5u);
         EXPECT_EQ(info.value.columns[1].declaredLength, 40u);
         EXPECT_TRUE(std::any_of(info.value.indexes.begin(), info.value.indexes.end(),
-                                [](const auto &index) { return index.name == "by_buyer"; }));
+                                [](const auto &index)
+                                { return index.name == "by_buyer"; }));
     }
 
     TEST_F(MySQLDriver, KeepsTemporaryTotalsOnTheirConnection)
     {
         ASSERT_TRUE(succeeded(_db->executeModify("CREATE TEMPORARY TABLE driver_totals "
-                                               "(id INT PRIMARY KEY, amount DECIMAL(12, 2), receipt BLOB)")));
+                                                 "(id INT PRIMARY KEY, amount DECIMAL(12, 2), receipt BLOB)")));
         // 例如 SELECT amount, receipt FROM driver_totals WHERE id = ?，金额保留两位小数。
         ASSERT_TRUE(succeeded(_db->executeModify("INSERT INTO driver_totals VALUES (1, 1299.90, X'2544')")));
         auto subtotal = _db->executeQuery("SELECT amount, receipt FROM driver_totals WHERE id = ?", {std::int64_t{1}});

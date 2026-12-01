@@ -13,6 +13,7 @@ namespace chat2data::driverDetail
     constexpr int NotConnected = -2;
     constexpr int UnexpectedResult = -3;
     constexpr int MissingTable = -4;
+    constexpr int SQLRejected = -5;
 
     /**
      * @brief 构造失败结果，数据部分保持为空。

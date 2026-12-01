@@ -96,7 +96,7 @@ namespace
                     // 读取hash结构中的data字段（存储验证码的JSON数据）
                     const auto cached = redis->hget(key, "data");
                     // 解析JSON，对比邮箱是否为当前测试账号
-                    if (cached && chat2Data::Utils::ParseCacheJson(*cached)["email"].asString() == email)
+                    if (cached && chat2data::Utils::ParseCacheJson(*cached)["email"].asString() == email)
                     {
                         keys.push_back(key); // 加入基类清理列表，测试结束统一删除
                         // 断言失败：SMTP拒收后不应残留验证码记录

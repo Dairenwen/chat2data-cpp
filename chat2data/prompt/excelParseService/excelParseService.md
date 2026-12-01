@@ -214,7 +214,7 @@ YYYY-MM-DD HH:MM:SS
 3. 实现服务器、构建器和 `main.cpp`，接通 gflags、BreezeLog 和 etcd 注册。
 4. 通过模块和根 CMake 接入服务，建议可执行目标为 `excel_parse_service`。依赖沿用项目的 `BREEZEKIT_SOURCE_DIR` 和现有脚本，链接 `excel_parse_service_proto`、`chat2data_common` 和所需的 OpenXLSX、FastDFS、brpc、gflags、etcd 依赖。使用 C++17 并关闭编译器扩展。见 [根 CMake](../../CMakeLists.txt)、[协议 CMake](../../proto/CMakeLists.txt)和 [通知服务 CMake](../../svc_notifyService/CMakeLists.txt)。
 5. 使用本地 `.xlsx` 样本验证工作表顺序、表头清理和重名、列类型采样、布尔别名、日期有效性、原始值和空白位置。RPC 测试验证两个接口的成功响应，以及无效文件 ID、下载失败、工作表缺失、文件损坏和临时文件清理。接入 CTest 并确保构建和测试通过。上传及 MySQL 导入的完整链路在文件和存储子服务接入后验证。
-6. 服务实现使用 `chat2data` 命名空间，协议和公共错误类型沿用项目现有命名空间。代码及简体中文注释遵循 [项目规则](../mustRead/AGENTS.md)。
+6. 服务实现类和公共错误类型使用 `chat2data` 命名空间，协议生成类型使用 `chat2Data`。代码及简体中文注释遵循 [项目规则](../mustRead/AGENTS.md)。
 
 ## 依赖库及参考代码
 

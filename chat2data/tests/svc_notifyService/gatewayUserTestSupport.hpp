@@ -35,7 +35,7 @@ extern char **environ;
 namespace gateway_user_test
 {
     using namespace std::chrono_literals;
-    using chat2Data::ErrorCode;
+    using chat2data::ErrorCode;
 
     constexpr char kLoopback[] = "127.0.0.1";
     constexpr char kEtcdAddress[] = "http://dev-etcd:2379";
@@ -138,7 +138,7 @@ namespace gateway_user_test
         {
             BreezeLog::Logger::setLevel(spdlog::level::info);
             logging::SetMinLogLevel(logging::BLOG_WARNING);
-            prefix = "gw" + chat2Data::Utils::GenerateUUID();
+            prefix = "gw" + chat2data::Utils::GenerateUUID();
             _schema = "gateway_test_" + prefix;
             _admin = OpenMysql(FLAGS_mysql_database);
             INF("准备独立的联调数据库");
@@ -297,7 +297,7 @@ namespace gateway_user_test
             EXPECT_TRUE(body["errorMsg"].isString());
             EXPECT_EQ(body["requestId"].asString(), request_id);
             EXPECT_EQ(body["errorCode"].asInt(), static_cast<int>(code));
-            EXPECT_EQ(body["errorMsg"].asString(), code == ErrorCode::SUCCESS ? "" : chat2Data::error2String(code));
+            EXPECT_EQ(body["errorMsg"].asString(), code == ErrorCode::SUCCESS ? "" : chat2data::error2String(code));
             if (code != ErrorCode::SUCCESS)
                 EXPECT_FALSE(body.isMember("result"));
             return body;

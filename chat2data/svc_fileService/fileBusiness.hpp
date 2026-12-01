@@ -4,7 +4,7 @@
 
 #include <cstddef>
 
-namespace chat2Data
+namespace chat2data
 {
     inline constexpr std::size_t kMaxFileSize = 10 * 1024 * 1024; // 文件子服务的单次附件上限，10 MiB。
     // 文件业务负责归属校验和跨依赖处理，RPC 层负责请求附件及响应字段。
@@ -22,7 +22,7 @@ namespace chat2Data
          * @return 第二步上传使用的业务文件 ID。
          * @note 先提交待上传记录，再使对应缓存失效。
          */
-        std::string UploadFileInfo(const std::string &user_id, const FileInfo &info);
+        std::string UploadFileInfo(const std::string &user_id, const chat2Data::FileInfo &info);
         /**
          * @brief 保存 Excel 原件，解析工作簿并导入工作表。
          * @param request_id 用于关联 Excel 解析请求和日志。
@@ -66,7 +66,7 @@ namespace chat2Data
          * @param page 从 1 开始的页码，0 取默认值 1。
          * @param page_size 每页数据行数，0 取默认值 50。
          */
-        PreviewExcelResult PreviewExcel(const std::string &user_id, const std::string &file_id, const std::string &sheet_name, int page, int page_size);
+        chat2Data::PreviewExcelResult PreviewExcel(const std::string &user_id, const std::string &file_id, const std::string &sheet_name, int page, int page_size);
 
         /**
          * @brief 将已就绪 Excel 文件交给 AI 子服务关联聊天会话。

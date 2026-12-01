@@ -11,8 +11,8 @@ namespace chat2data
 {
     namespace
     {
-        using chat2Data::Chat2DataException;
-        using chat2Data::ErrorCode;
+        using chat2data::Chat2DataException;
+        using chat2data::ErrorCode;
 
         // 检查 FastDFS 文件 ID 是否完整，避免 RPC 处理无效请求
         bool IsCompleteFileId(const std::string &file_id)
@@ -70,7 +70,7 @@ namespace chat2data
             {
                 // 解析失败时只返回错误，调用方从成功响应取得完整工作表。
                 response.clear_worksheets();
-                response.set_error_msg(chat2Data::error2String(code));
+                response.set_error_msg(chat2data::error2String(code));
                 WRN("RPC {} 处理失败，请求 ID {}，错误码 {}，{}", method, request.request_id(), static_cast<int>(code), response.error_msg());
             }
         }

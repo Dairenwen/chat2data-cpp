@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace chat2Data
+namespace chat2data
 {
     namespace
     {
@@ -28,10 +28,10 @@ namespace chat2Data
         // 查询和消费共用字段校验，避免将损坏的数据当成有效验证码。
         CachedVerifyCode ParseCode(const std::string &text, const std::string &codeId)
         {
-            const auto value = Utils::ParseCacheJson(text);
+            const auto value = chat2data::Utils::ParseCacheJson(text);
             if (!value["codeId"].isString() || value["codeId"].asString() != codeId ||
                 !value["verifyCode"].isString() || !value["email"].isString() || !value["createdAt"].isUInt64())
-                throw Chat2DataException(ErrorCode::USER_CACHE_INVALID);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::USER_CACHE_INVALID);
             return {codeId, value["verifyCode"].asString(), value["email"].asString(), value["createdAt"].asUInt64()};
         }
     }
@@ -42,7 +42,7 @@ namespace chat2Data
     // 已过期的验证码不写入缓存；其余情况按剩余有效期设置 TTL。
     bool VerifyCodeData::Save(const CachedVerifyCode &code)
     {
-        const auto now = Utils::NowMs();
+        const auto now = chat2data::Utils::NowMs();
         if (CodeExpired(code.createdAt, now))
             return false;
         const auto remaining = code.createdAt > now ? kCodeTtlMs : kCodeTtlMs - (now - code.createdAt);
@@ -51,18 +51,18 @@ namespace chat2Data
         value["verifyCode"] = code.verifyCode;
         value["email"] = code.email;
         value["createdAt"] = Json::UInt64(code.createdAt);
-        Utils::WriteCache(*_redis, CodeKey(code.codeId), value, remaining);
+        chat2data::Utils::WriteCache(*_redis, CodeKey(code.codeId), value, remaining);
         return true;
     }
 
     // 返回尚未过期的验证码；缓存缺失和已过期均返回空值。
     std::optional<CachedVerifyCode> VerifyCodeData::Find(const std::string &codeId)
     {
-        const auto text = Utils::ReadCache(*_redis, CodeKey(codeId));
+        const auto text = chat2data::Utils::ReadCache(*_redis, CodeKey(codeId));
         if (!text)
             return std::nullopt;
         auto code = ParseCode(*text, codeId);
-        if (CodeExpired(code.createdAt, Utils::NowMs()))
+        if (CodeExpired(code.createdAt, chat2data::Utils::NowMs()))
             return std::nullopt;
         return code;
     }
@@ -86,7 +86,7 @@ namespace chat2Data
             {
                 // EXISTS key 区分验证码不存在和 Hash 缺少 data 字段。
                 if (connection.exists(key))
-                    throw Chat2DataException(ErrorCode::USER_CACHE_INVALID);
+                    throw chat2data::Chat2DataException(chat2data::ErrorCode::USER_CACHE_INVALID);
                 return VerifyCodeResult::MissingOrExpired;
             }
             const auto code = ParseCode(*text, codeId);
@@ -95,8 +95,8 @@ namespace chat2Data
             if (ttl == -2)
                 return VerifyCodeResult::MissingOrExpired;
             if (ttl < 0)
-                throw Chat2DataException(ErrorCode::USER_CACHE_INVALID);
-            const bool expired = CodeExpired(code.createdAt, Utils::NowMs());
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::USER_CACHE_INVALID);
+            const bool expired = CodeExpired(code.createdAt, chat2data::Utils::NowMs());
             if (!expired && (code.email != email || code.verifyCode != verifyCode))
                 return VerifyCodeResult::Mismatch;
             // MULTI、DEL key、EXEC：仅当 WATCH 的键未变化时提交删除。

@@ -31,7 +31,7 @@ extern char **environ;
 namespace
 {
     using namespace std::chrono_literals;
-    using chat2Data::ErrorCode;
+    using chat2data::ErrorCode;
 
     constexpr char kEtcdAddress[] = "http://dev-etcd:2379";
 
@@ -209,7 +209,7 @@ namespace
             ASSERT_TRUE(server.WaitForExit()) << server.Logs();
             EXPECT_EQ(server.ExitCode(), 1) << server.Logs();
             const auto expected = "用户服务错误码 " + std::to_string(static_cast<int>(error)) +
-                                  "，" + chat2Data::error2String(error);
+                                  "，" + chat2data::error2String(error);
             const auto logs = server.Logs();
             EXPECT_NE(logs.find(expected), std::string::npos) << logs;
             const auto nodes = etcd.ls(ServicePrefix()).get();
@@ -234,7 +234,7 @@ namespace
         // 使用独立 Redis 键准备有效会话，供服务进程跨连接读取。
         const auto session_id = Track("session", prefix);
         const auto user_id = prefix + "-user";
-        chat2Data::SessionData sessions(database, redis);
+        chat2data::SessionData sessions(database, redis);
         ASSERT_TRUE(sessions.SaveCache({session_id, user_id, user_data_test::NowMs() + 60000}));
 
         socket_fd.reset(-1);
@@ -268,7 +268,7 @@ namespace
         ASSERT_FALSE(controller.Failed()) << controller.ErrorText();
         EXPECT_EQ(response.request_id(), prefix);
         EXPECT_EQ(response.error_code(), static_cast<int>(ErrorCode::USER_INVALID_INPUT));
-        EXPECT_EQ(response.error_msg(), chat2Data::error2String(ErrorCode::USER_INVALID_INPUT));
+        EXPECT_EQ(response.error_msg(), chat2data::error2String(ErrorCode::USER_INVALID_INPUT));
         EXPECT_FALSE(response.valid());
         EXPECT_TRUE(response.user_id().empty());
 

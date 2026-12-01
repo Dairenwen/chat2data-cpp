@@ -11,8 +11,8 @@ namespace chat2data
 {
     namespace
     {
-        using chat2Data::Chat2DataException;
-        using chat2Data::ErrorCode;
+        using chat2data::Chat2DataException;
+        using chat2data::ErrorCode;
 
         // 先检查邮件头字段，再入队，以便 RPC 返回明确的参数错误。
         bool HasInvalidHeaderBytes(const std::string &value)
@@ -23,7 +23,7 @@ namespace chat2data
         // 收件人字段只接受一个邮箱地址，以原值交给 SMTP。
         void ValidateRecipient(const std::string &email)
         {
-            if (!chat2Data::Utils::IsValidEmail(email))
+            if (!chat2data::Utils::IsValidEmail(email))
                 throw Chat2DataException(ErrorCode::NOTIFY_INVALID_INPUT);
         }
     }

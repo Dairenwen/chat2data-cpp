@@ -10,7 +10,7 @@
 namespace
 {
     using chat2data::ExcelParser;
-    using chat2Data::Chat2DataException;
+    using chat2data::Chat2DataException;
 
     std::string Fixture(const char *name)
     {

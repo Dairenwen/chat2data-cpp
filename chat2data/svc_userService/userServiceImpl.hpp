@@ -4,14 +4,14 @@
 
 #include <memory>
 
-namespace chat2Data
+namespace chat2data
 {
     class UserBusiness;
 }
 
 namespace chat2data
 {
-    // 将 UserService 的 Protobuf 请求转交用户业务层，并按协议返回处理结果。
+    // 将 chat2Data::UserService 的 Protobuf 请求转交用户业务层，并按协议返回处理结果。
     class UserServiceImpl final : public chat2Data::UserService
     {
     public:
@@ -19,7 +19,7 @@ namespace chat2data
          * @brief 使用调用方已构造的用户业务对象。
          * @param business 用户业务对象，生命周期由服务和调用方共享。
          */
-        explicit UserServiceImpl(std::shared_ptr<chat2Data::UserBusiness> business);
+        explicit UserServiceImpl(std::shared_ptr<chat2data::UserBusiness> business);
 
         /**
          * @brief 校验昵称格式并查询当前是否可用。
@@ -123,6 +123,6 @@ namespace chat2data
                             chat2Data::IsSessionValidResponse *response, google::protobuf::Closure *done) override;
 
     private:
-        std::shared_ptr<chat2Data::UserBusiness> _business;
+        std::shared_ptr<chat2data::UserBusiness> _business;
     };
 }

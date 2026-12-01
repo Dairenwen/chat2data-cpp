@@ -6,7 +6,7 @@
 
 1. 会话管理
 
-   - 添加类`SessionManager`，包含在`chat2Data`命名空间中，负责管理会话信息。
+   - 添加类`SessionManager`，包含在`chat2data`命名空间中，负责管理会话信息。
    - 头文件`sessionManager.hpp`，源文件`sessionManager.cpp`，放置在`chat2data-cpp/chat2data/svc_userService`目录下
    - 类中包含`SessionData`指针，用于操作会话表和会话缓存。
    - `SessionManager`类中涉及操作：
@@ -51,7 +51,7 @@
      - 删除策略：**采用延迟双删策略**。第一次删除 Redis 缓存在 MySQL 事务开始前执行，第二次在事务提交前执行。
 2. 用户业务
 
-   - 添加类`UserBusiness`，包含在`chat2Data`命名空间中，负责管理用户业务逻辑。
+   - 添加类`UserBusiness`，包含在`chat2data`命名空间中，负责管理用户业务逻辑。
    - 头文件`userBusiness.hpp`，源文件`userBusiness.cpp`，放置在`chat2data-cpp/chat2data/svc_userService`目录下
    - `UserBusiness`类中涉及操作：
 

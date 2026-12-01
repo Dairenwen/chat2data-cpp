@@ -5,7 +5,7 @@
 
 #include <odb/core.hxx>
 
-namespace chat2Data
+namespace chat2data
 {
 // 用户信息表的 ODB 映射。
 #pragma db object table("tbl_user") options("DEFAULT CHARACTER SET utf8mb4")

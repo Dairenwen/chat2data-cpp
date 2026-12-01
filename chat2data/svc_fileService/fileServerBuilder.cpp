@@ -19,9 +19,9 @@ namespace chat2data
 {
     namespace
     {
-        using chat2Data::Chat2DataException;
-        using chat2Data::ErrorCode;
-        using chat2Data::Utils;
+        using chat2data::Chat2DataException;
+        using chat2data::ErrorCode;
+        using chat2data::Utils;
 
         bool IsServiceName(const std::string &name)
         {
@@ -81,9 +81,9 @@ namespace chat2data
             channels->setWatch(name);
         // 连接fastDFS并设置server的fdfs_client配置，设置server的启动参数
         auto server = std::unique_ptr<FileServer>(new FileServer(_config.fdfs));
-        server->_service = std::make_unique<chat2Data::FileServiceImpl>(chat2Data::FileBusiness(chat2Data::FileData(std::move(database), std::move(redis)),
-                                                                                                chat2Data::MakeFastDfsStorage(),
-                                                                                                chat2Data::MakeFileDownstream(channels, _config.excel_service)));
+        server->_service = std::make_unique<chat2data::FileServiceImpl>(chat2data::FileBusiness(chat2data::FileData(std::move(database), std::move(redis)),
+                                                                                                chat2data::MakeFastDfsStorage(),
+                                                                                                chat2data::MakeFileDownstream(channels, _config.excel_service)));
         server->_listener = std::make_unique<brpc::Server>();
         brpc::ServerOptions options;
         options.has_builtin_services = false;

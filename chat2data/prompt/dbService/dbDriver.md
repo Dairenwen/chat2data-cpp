@@ -7,7 +7,7 @@
 - 驱动代码放在 `svc_dbService/dbDriver/`，使用 `chat2data` 命名空间和项目惯用的 `.hpp`、`.cpp`文件风格。
 - 本阶段交付可单独编译和测试的驱动库。
 - 数据库子服务通过`IDatabase`调用该库，负责用户权限、连接归属、备份表和文件流程。
-- 公共`SQLValidator`放在`common/`，由服务层调用。驱动负责绑定数据值，并按数据库本身的接口执行语句。
+- 两个驱动在执行前调用 `SQLValidator::Check`，接口声明在 `common/utils.hpp`，实现在 `common/utils.cpp`。数据库子服务负责核对用户能访问哪些表和列。
 
 ## 1. 驱动接口与工厂
 
@@ -84,6 +84,12 @@ using PreparedParams = std::vector<PreparedParam>;
 - `QueryResult` 保留列名、列类型、数据行、影响行数、成功状态和底层错误。支持读取行数、列数和指定行。对空表也返回列信息。查询行数与写入影响行数分别记录，计数使用足够宽的整数。
 - 读取结果时区分 SQL `NULL`、空字符串和空 BLOB。保留整数范围和精确小数信息。驱动返回值及其类型，由数据库子服务把结果转换为 `Protobuf`，网关按约定生成 HTTP JSON。
 
+### 2.3 执行前检查 SQL
+
+- 查询入口接受 `SELECT`。MySQL 还接受 `SHOW`、`DESC` 和 `DESCRIBE`。写入入口接受 `INSERT`、`REPLACE`、带外层 `WHERE` 的 `UPDATE` 和 `DELETE`，以及建表和建索引语句。事务通过驱动的事务接口控制。
+- 检查按两种数据库的规则区分 SQL、文本、名称和普通注释，一次处理一条语句。公共执行入口拒绝删库删表、清空表、文件读写、受限函数和超出支持范围的命令。MySQL 可执行注释和优化器提示也会被拒绝。
+- 检查失败时返回驱动错误 `-5`。绑定参数仍按数据值处理。外层 `WHERE` 只说明语句带条件，实际影响范围、表归属和用户权限由业务层核对。
+
 ## 3. MySQL 驱动实现
 
 在 `mysqlDatabase.hpp` 和 `mysqlDatabase.cpp` 实现 `MySQLDatabase`。按需要使用局部辅助对象管理参数或结果缓冲区。详见 [MySQL 接口清单](../../docs/数据库子服务.md#312-mysql-与-sqlite-的操作)。
@@ -124,7 +130,7 @@ using PreparedParams = std::vector<PreparedParam>;
 ## 5. 构建和验证
 
 - 驱动库声明 C++17 并关闭编译器扩展，显式链接 MySQL C 客户端和 SQLite3。公共头文件提供配置、工厂、元数据和统一接口。具体驱动文件管理原生 C API 及其资源。
-- 在 `svc_dbService/dbService` 中测试，使用项目已有的 Google Test 和 CTest。MySQL 测试使用独立测试库，SQLite 测试使用临时文件。覆盖两类配置、工厂选择、建连、检查、关闭和 SQLite 只读模式。
+- 在 `tests/svc_dbService` 中测试，使用项目已有的 Google Test 和 CTest。MySQL 测试使用测试库，SQLite 测试使用临时文件。覆盖工厂、连接和 SQLite 只读模式，并验证 SQL 被拒绝后临时表里的数据保持原样。
 - 覆盖直接查询、带参数查询、写入、事务提交和回滚、同连接临时表、复合主键、空结果、带中文的标识符，以及执行失败后的资源释放。
 - 验证 `std::variant` 的五种参数和数量检查，再验证长文本、SQL `NULL`、空文本、空 BLOB、大整数和精确小数的读取结果。
 - 用实际数据库验证参数绑定、查询结果和连接行为。MySQL 测试使用指定测试库，SQLite 测试自行创建和清理临时文件。
@@ -134,7 +140,7 @@ using PreparedParams = std::vector<PreparedParam>;
 1. MySQL 使用开发环境的 MySQL 8 系列 `libmysqlclient`。连接设置和参数绑定分别参考 [MySQL 连接选项](https://dev.mysql.com/doc/c-api/8.4/en/mysql-options.html)和 [预编译语句的数据结构](https://dev.mysql.com/doc/c-api/8.4/en/c-api-prepared-statement-data-structures.html)。
 2. SQLite 使用 SQLite3 3.37 或更新版本。语句准备和影响行数分别参考 [SQLite 语句准备](https://www.sqlite.org/c3ref/prepare.html)和 [SQLite 影响行数](https://www.sqlite.org/c3ref/changes.html)。
 3. gflags 负责读取连接参数。参考 [连接参数入口](../../svc_dbService/dbDriver/databaseFlags.hpp)、[统一驱动接口](../../svc_dbService/dbDriver/database.hpp)和 [驱动工厂](../../svc_dbService/dbDriver/databaseFactory.cpp)。
-4. 用 Google Test 和 CTest 验证，参考 [驱动构建](../../svc_dbService/dbDriver/CMakeLists.txt)及 [驱动测试](../../svc_dbService/dbService/databaseDriver_test.cpp)。
+4. 用 Google Test 和 CTest 验证，参考 [驱动构建](../../svc_dbService/dbDriver/CMakeLists.txt)及 [驱动测试](../../tests/svc_dbService/databaseDriver_test.cpp)。SQL 检查参考 [公共工具](../../common/utils.hpp)、[MySQL 注释规则](https://dev.mysql.com/doc/refman/8.4/en/comments.html)和 [SQLite 连接设置](https://www.sqlite.org/c3ref/c_dbconfig_defensive.html)。
 
 表清单和表结构接口读取当前数据库里的常规表。临时表在创建它的连接上通过 SQL 读取。例如 `SELECT * FROM worksheet_copy LIMIT 0` 返回列名和列类型，可用来预览列结构。
 

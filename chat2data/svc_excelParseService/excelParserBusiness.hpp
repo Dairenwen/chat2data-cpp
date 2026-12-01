@@ -23,7 +23,7 @@ namespace chat2data
          * @brief 下载工作簿并读取工作表名称。
          * @param file_id FastDFS 返回的完整文件 ID。
          * @return 按工作簿顺序排列的工作表原名。
-         * @throws chat2Data::Chat2DataException 下载失败或工作簿无效。
+         * @throws chat2data::Chat2DataException 下载失败或工作簿无效。
          */
         std::vector<std::string> GetWorksheets(const std::string &file_id) const;
 
@@ -32,7 +32,7 @@ namespace chat2data
          * @param file_id FastDFS 返回的完整文件 ID。
          * @param worksheets 待解析的工作表原名。
          * @return 按请求顺序排列的完整解析结果。
-         * @throws chat2Data::Chat2DataException 下载失败、工作簿无效或任一工作表解析失败。
+         * @throws chat2data::Chat2DataException 下载失败、工作簿无效或任一工作表解析失败。
          */
         std::vector<chat2Data::WorksheetData> ParseExcel(const std::string &file_id, const std::vector<std::string> &worksheets) const;
 

@@ -29,7 +29,7 @@ namespace odb
   // WorksheetEntity
   //
 
-  struct access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::extra_statement_cache_type
+  struct access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::extra_statement_cache_type
   {
     extra_statement_cache_type (
       mysql::connection&,
@@ -41,8 +41,8 @@ namespace odb
     }
   };
 
-  access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::id_type
-  access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::id_type
+  access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   id (const id_image_type& i)
   {
     mysql::database* db (0);
@@ -61,8 +61,8 @@ namespace odb
     return id;
   }
 
-  access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::id_type
-  access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::id_type
+  access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   id (const image_type& i)
   {
     mysql::database* db (0);
@@ -81,7 +81,7 @@ namespace odb
     return id;
   }
 
-  bool access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  bool access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   grow (image_type& i,
         my_bool* t)
   {
@@ -121,7 +121,7 @@ namespace odb
     return grew;
   }
 
-  void access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   bind (MYSQL_BIND* b,
         image_type& i,
         mysql::statement_kind sk)
@@ -174,7 +174,7 @@ namespace odb
     n++;
   }
 
-  void access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   bind (MYSQL_BIND* b, id_image_type& i)
   {
     std::size_t n (0);
@@ -184,7 +184,7 @@ namespace odb
     b[n].is_null = &i.id_null;
   }
 
-  bool access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  bool access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   init (image_type& i,
         const object_type& o,
         mysql::statement_kind sk)
@@ -278,7 +278,7 @@ namespace odb
     return grew;
   }
 
-  void access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   init (object_type& o,
         const image_type& i,
         database* db)
@@ -347,7 +347,7 @@ namespace odb
     }
   }
 
-  void access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   init (id_image_type& i, const id_type& id)
   {
     {
@@ -360,7 +360,7 @@ namespace odb
     }
   }
 
-  const char access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::persist_statement[] =
+  const char access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::persist_statement[] =
   "INSERT INTO `tbl_worksheet` "
   "(`id`, "
   "`fileId`, "
@@ -369,7 +369,7 @@ namespace odb
   "VALUES "
   "(?, ?, ?, ?)";
 
-  const char access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::find_statement[] =
+  const char access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::find_statement[] =
   "SELECT "
   "`tbl_worksheet`.`id`, "
   "`tbl_worksheet`.`fileId`, "
@@ -378,7 +378,7 @@ namespace odb
   "FROM `tbl_worksheet` "
   "WHERE `tbl_worksheet`.`id`=?";
 
-  const char access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::update_statement[] =
+  const char access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::update_statement[] =
   "UPDATE `tbl_worksheet` "
   "SET "
   "`fileId`=?, "
@@ -386,11 +386,11 @@ namespace odb
   "`tableName`=? "
   "WHERE `id`=?";
 
-  const char access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::erase_statement[] =
+  const char access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::erase_statement[] =
   "DELETE FROM `tbl_worksheet` "
   "WHERE `id`=?";
 
-  const char access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::query_statement[] =
+  const char access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::query_statement[] =
   "SELECT "
   "`tbl_worksheet`.`id`, "
   "`tbl_worksheet`.`fileId`, "
@@ -398,13 +398,13 @@ namespace odb
   "`tbl_worksheet`.`tableName` "
   "FROM `tbl_worksheet`";
 
-  const char access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::erase_query_statement[] =
+  const char access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::erase_query_statement[] =
   "DELETE FROM `tbl_worksheet`";
 
-  const char access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::table_name[] =
+  const char access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::table_name[] =
   "`tbl_worksheet`";
 
-  void access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   persist (database& db, object_type& obj)
   {
     using namespace mysql;
@@ -456,7 +456,7 @@ namespace odb
               callback_event::post_persist);
   }
 
-  void access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   update (database& db, const object_type& obj)
   {
     ODB_POTENTIALLY_UNUSED (db);
@@ -515,7 +515,7 @@ namespace odb
     pointer_cache_traits::update (db, obj);
   }
 
-  void access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   erase (database& db, const id_type& id)
   {
     using namespace mysql;
@@ -542,8 +542,8 @@ namespace odb
     pointer_cache_traits::erase (db, id);
   }
 
-  access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::pointer_type
-  access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::pointer_type
+  access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   find (database& db, const id_type& id)
   {
     using namespace mysql;
@@ -598,7 +598,7 @@ namespace odb
     return p;
   }
 
-  bool access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  bool access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   find (database& db, const id_type& id, object_type& obj)
   {
     using namespace mysql;
@@ -632,7 +632,7 @@ namespace odb
     return true;
   }
 
-  bool access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  bool access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   reload (database& db, object_type& obj)
   {
     using namespace mysql;
@@ -661,7 +661,7 @@ namespace odb
     return true;
   }
 
-  bool access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  bool access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   find_ (statements_type& sts,
          const id_type* id)
   {
@@ -712,8 +712,8 @@ namespace odb
     return r != select_statement::no_data;
   }
 
-  result< access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::object_type >
-  access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  result< access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::object_type >
+  access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   query (database& db, const query_base_type& q)
   {
     using namespace mysql;
@@ -763,7 +763,7 @@ namespace odb
     return result<object_type> (r);
   }
 
-  unsigned long long access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >::
+  unsigned long long access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >::
   erase_query (database& db, const query_base_type& q)
   {
     using namespace mysql;

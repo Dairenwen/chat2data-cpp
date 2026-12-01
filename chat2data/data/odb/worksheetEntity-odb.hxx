@@ -39,17 +39,17 @@ namespace odb
   // WorksheetEntity
   //
   template <>
-  struct class_traits< ::chat2Data::WorksheetEntity >
+  struct class_traits< ::chat2data::WorksheetEntity >
   {
     static const class_kind kind = class_object;
   };
 
   template <>
-  class access::object_traits< ::chat2Data::WorksheetEntity >
+  class access::object_traits< ::chat2data::WorksheetEntity >
   {
     public:
-    typedef ::chat2Data::WorksheetEntity object_type;
-    typedef ::chat2Data::WorksheetEntity* pointer_type;
+    typedef ::chat2data::WorksheetEntity object_type;
+    typedef ::chat2data::WorksheetEntity* pointer_type;
     typedef odb::pointer_traits<pointer_type> pointer_traits;
 
     static const bool polymorphic = false;
@@ -92,7 +92,7 @@ namespace odb
   // WorksheetEntity
   //
   template <typename A>
-  struct query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >
+  struct query_columns< ::chat2data::WorksheetEntity, id_mysql, A >
   {
     // id
     //
@@ -144,34 +144,34 @@ namespace odb
   };
 
   template <typename A>
-  const typename query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >::id_type_
-  query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::WorksheetEntity, id_mysql, A >::id_type_
+  query_columns< ::chat2data::WorksheetEntity, id_mysql, A >::
   id (A::table_name, "`id`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >::fileId_type_
-  query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::WorksheetEntity, id_mysql, A >::fileId_type_
+  query_columns< ::chat2data::WorksheetEntity, id_mysql, A >::
   fileId (A::table_name, "`fileId`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >::worksheetName_type_
-  query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::WorksheetEntity, id_mysql, A >::worksheetName_type_
+  query_columns< ::chat2data::WorksheetEntity, id_mysql, A >::
   worksheetName (A::table_name, "`worksheetName`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >::tableName_type_
-  query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::WorksheetEntity, id_mysql, A >::tableName_type_
+  query_columns< ::chat2data::WorksheetEntity, id_mysql, A >::
   tableName (A::table_name, "`tableName`", 0);
 
   template <typename A>
-  struct pointer_query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >:
-    query_columns< ::chat2Data::WorksheetEntity, id_mysql, A >
+  struct pointer_query_columns< ::chat2data::WorksheetEntity, id_mysql, A >:
+    query_columns< ::chat2data::WorksheetEntity, id_mysql, A >
   {
   };
 
   template <>
-  class access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >:
-    public access::object_traits< ::chat2Data::WorksheetEntity >
+  class access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >:
+    public access::object_traits< ::chat2data::WorksheetEntity >
   {
     public:
     struct id_image_type
@@ -308,8 +308,8 @@ namespace odb
   };
 
   template <>
-  class access::object_traits_impl< ::chat2Data::WorksheetEntity, id_common >:
-    public access::object_traits_impl< ::chat2Data::WorksheetEntity, id_mysql >
+  class access::object_traits_impl< ::chat2data::WorksheetEntity, id_common >:
+    public access::object_traits_impl< ::chat2data::WorksheetEntity, id_mysql >
   {
   };
 

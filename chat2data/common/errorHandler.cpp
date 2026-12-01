@@ -2,7 +2,7 @@
 
 #include <unordered_map>
 
-namespace chat2Data
+namespace chat2data
 {
     std::string error2String(ErrorCode error_code)
     {

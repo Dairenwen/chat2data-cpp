@@ -8,16 +8,16 @@
 
 namespace
 {
-    using namespace chat2Data;
+    using namespace chat2data;
 
     constexpr char kTestNotificationService[] = "rpcTestNotification";
 
     // 本地通知节点确认 RPC 请求，供验证码登录流程使用。
-    class NotifyReply : public NotifyService
+    class NotifyReply : public chat2Data::NotifyService
     {
     public:
-        void SendVerifyCode(google::protobuf::RpcController *, const SendVerifyCodeRequest *request,
-                            SendVerifyCodeResponse *response, google::protobuf::Closure *done) override
+        void SendVerifyCode(google::protobuf::RpcController *, const chat2Data::SendVerifyCodeRequest *request,
+                            chat2Data::SendVerifyCodeResponse *response, google::protobuf::Closure *done) override
         {
             brpc::ClosureGuard guard(done);
             response->set_request_id(request->request_id());
@@ -51,18 +51,18 @@ namespace
         }
 
         template <typename Request, typename Response>
-        Response Call(void (UserService_Stub::*method)(google::protobuf::RpcController *, const Request *,
+        Response Call(void (chat2Data::UserService_Stub::*method)(google::protobuf::RpcController *, const Request *,
                                                        Response *, google::protobuf::Closure *),
-                      const Request &request, ErrorCode expected = ErrorCode::SUCCESS)
+                      const Request &request, chat2data::ErrorCode expected = chat2data::ErrorCode::SUCCESS)
         {
-            UserService_Stub stub(&channel);
+            chat2Data::UserService_Stub stub(&channel);
             brpc::Controller controller;
             Response response;
             (stub.*method)(&controller, &request, &response, nullptr);
             EXPECT_FALSE(controller.Failed()) << controller.ErrorText();
             EXPECT_EQ(response.request_id(), request.request_id());
             EXPECT_EQ(response.error_code(), static_cast<int>(expected));
-            EXPECT_EQ(response.error_msg(), expected == ErrorCode::SUCCESS ? "" : error2String(expected));
+            EXPECT_EQ(response.error_msg(), expected == chat2data::ErrorCode::SUCCESS ? "" : chat2data::error2String(expected));
             return response;
         }
 
@@ -85,84 +85,84 @@ namespace
         channels->addNode(kTestNotificationService, "127.0.0.1:" + std::to_string(notify_server.listen_address().port));
         const auto email = prefix + "@example.com";
 
-        ValidNicknameRequest nickname_request;
+        chat2Data::ValidNicknameRequest nickname_request;
         nickname_request.set_request_id(prefix);
         nickname_request.set_nickname(prefix);
-        Call(&UserService_Stub::ValidNickname, nickname_request);
+        Call(&chat2Data::UserService_Stub::ValidNickname, nickname_request);
 
-        ValidEmailRequest email_request;
+        chat2Data::ValidEmailRequest email_request;
         email_request.set_request_id(prefix);
         email_request.set_email(email);
-        Call(&UserService_Stub::ValidEmail, email_request);
+        Call(&chat2Data::UserService_Stub::ValidEmail, email_request);
 
-        UserRegisterRequest registration;
+        chat2Data::UserRegisterRequest registration;
         registration.set_request_id(prefix);
         registration.set_nickname(prefix);
         registration.set_email(email);
         registration.set_password("RpcPassword2026!");
-        Call(&UserService_Stub::UserRegister, registration);
-        Call(&UserService_Stub::ValidNickname, nickname_request, ErrorCode::USER_NICKNAME_TAKEN);
-        Call(&UserService_Stub::ValidEmail, email_request, ErrorCode::USER_EMAIL_TAKEN);
+        Call(&chat2Data::UserService_Stub::UserRegister, registration);
+        Call(&chat2Data::UserService_Stub::ValidNickname, nickname_request, chat2data::ErrorCode::USER_NICKNAME_TAKEN);
+        Call(&chat2Data::UserService_Stub::ValidEmail, email_request, chat2data::ErrorCode::USER_EMAIL_TAKEN);
 
-        PasswdLoginRequest password_login;
+        chat2Data::PasswdLoginRequest password_login;
         password_login.set_request_id(prefix);
         password_login.set_nickname(email);
         password_login.set_password(registration.password());
-        const auto password_result = Call(&UserService_Stub::PasswdLogin, password_login);
+        const auto password_result = Call(&chat2Data::UserService_Stub::PasswdLogin, password_login);
         ASSERT_FALSE(password_result.session_id().empty());
         const auto session_id = Track("session", password_result.session_id());
 
-        SessionLoginRequest session_login;
+        chat2Data::SessionLoginRequest session_login;
         session_login.set_request_id(prefix);
         session_login.set_session_id(session_id);
-        Call(&UserService_Stub::SessionLogin, session_login);
+        Call(&chat2Data::UserService_Stub::SessionLogin, session_login);
 
-        GetUserInfoRequest info_request;
+        chat2Data::GetUserInfoRequest info_request;
         info_request.set_request_id(prefix);
         info_request.set_session_id(session_id);
-        const auto info = Call(&UserService_Stub::GetUserInfo, info_request);
+        const auto info = Call(&chat2Data::UserService_Stub::GetUserInfo, info_request);
         ASSERT_TRUE(info.has_user_info());
         ASSERT_FALSE(info.user_info().user_id().empty());
         const auto user_id = Track("user", info.user_info().user_id());
         EXPECT_EQ(info.user_info().nickname(), prefix);
         EXPECT_EQ(info.user_info().email(), email);
 
-        IsSessionValidRequest validation;
+        chat2Data::IsSessionValidRequest validation;
         validation.set_request_id(prefix);
         validation.set_session_id(session_id);
-        const auto valid = Call(&UserService_Stub::IsSessionValid, validation);
+        const auto valid = Call(&chat2Data::UserService_Stub::IsSessionValid, validation);
         EXPECT_TRUE(valid.valid());
         EXPECT_EQ(valid.user_id(), user_id);
 
-        GetCodeRequest code_request;
+        chat2Data::GetCodeRequest code_request;
         code_request.set_request_id(prefix);
         code_request.set_email(email);
-        const auto code_result = Call(&UserService_Stub::GetCode, code_request);
+        const auto code_result = Call(&chat2Data::UserService_Stub::GetCode, code_request);
         ASSERT_FALSE(code_result.code_id().empty());
         const auto code_id = Track("verifyCode", code_result.code_id());
         const auto saved = codes->Find(code_id);
         ASSERT_TRUE(saved);
 
-        VcodeLoginRequest code_login;
+        chat2Data::VcodeLoginRequest code_login;
         code_login.set_request_id(prefix);
         code_login.set_email(email);
         code_login.set_code_id(code_id);
         code_login.set_verify_code(saved->verifyCode);
-        const auto code_session = Call(&UserService_Stub::VcodeLogin, code_login);
+        const auto code_session = Call(&chat2Data::UserService_Stub::VcodeLogin, code_login);
         ASSERT_FALSE(code_session.session_id().empty());
         Track("session", code_session.session_id());
         EXPECT_NE(code_session.session_id(), session_id);
-        const auto consumed = Call(&UserService_Stub::VcodeLogin, code_login, ErrorCode::USER_CODE_MISSING);
+        const auto consumed = Call(&chat2Data::UserService_Stub::VcodeLogin, code_login, chat2data::ErrorCode::USER_CODE_MISSING);
         EXPECT_TRUE(consumed.session_id().empty());
 
-        LogoutRequest logout_request;
+        chat2Data::LogoutRequest logout_request;
         logout_request.set_request_id(prefix);
         logout_request.set_session_id(session_id);
-        Call(&UserService_Stub::Logout, logout_request);
-        const auto invalid = Call(&UserService_Stub::IsSessionValid, validation);
+        Call(&chat2Data::UserService_Stub::Logout, logout_request);
+        const auto invalid = Call(&chat2Data::UserService_Stub::IsSessionValid, validation);
         EXPECT_FALSE(invalid.valid());
         EXPECT_TRUE(invalid.user_id().empty());
-        const auto missing_user = Call(&UserService_Stub::GetUserInfo, info_request, ErrorCode::USER_SESSION_NOT_FOUND);
+        const auto missing_user = Call(&chat2Data::UserService_Stub::GetUserInfo, info_request, chat2data::ErrorCode::USER_SESSION_NOT_FOUND);
         EXPECT_FALSE(missing_user.has_user_info());
     }
 
@@ -193,64 +193,64 @@ namespace
             max_length_email + 'c',
         };
 
-        ValidEmailRequest request;
+        chat2Data::ValidEmailRequest request;
         request.set_request_id(prefix);
         for (const auto &email : valid_emails)
         {
             SCOPED_TRACE(email);
             request.set_email(email);
-            Call(&UserService_Stub::ValidEmail, request);
+            Call(&chat2Data::UserService_Stub::ValidEmail, request);
         }
         for (const auto &email : invalid_emails)
         {
             SCOPED_TRACE(email);
             request.set_email(email);
-            Call(&UserService_Stub::ValidEmail, request, ErrorCode::USER_INVALID_INPUT);
+            Call(&chat2Data::UserService_Stub::ValidEmail, request, chat2data::ErrorCode::USER_INVALID_INPUT);
         }
     }
 
     TEST_F(UserServiceImplTest, RejectsMalformedEmailDuringRegistrationAndCodeLogin)
     {
         const std::string email = "alice@example.test。";
-        UserRegisterRequest registration;
+        chat2Data::UserRegisterRequest registration;
         registration.set_request_id(prefix);
         registration.set_nickname(prefix);
         registration.set_email(email);
         registration.set_password("RpcPassword2026!");
-        Call(&UserService_Stub::UserRegister, registration, ErrorCode::USER_INVALID_INPUT);
+        Call(&chat2Data::UserService_Stub::UserRegister, registration, chat2data::ErrorCode::USER_INVALID_INPUT);
 
-        GetCodeRequest get_code;
+        chat2Data::GetCodeRequest get_code;
         get_code.set_request_id(prefix);
         get_code.set_email(email);
-        const auto code = Call(&UserService_Stub::GetCode, get_code, ErrorCode::USER_INVALID_INPUT);
+        const auto code = Call(&chat2Data::UserService_Stub::GetCode, get_code, chat2data::ErrorCode::USER_INVALID_INPUT);
         EXPECT_TRUE(code.code_id().empty());
 
-        VcodeLoginRequest login;
+        chat2Data::VcodeLoginRequest login;
         login.set_request_id(prefix);
         login.set_email(email);
         login.set_code_id(prefix);
         login.set_verify_code("123456");
-        Call(&UserService_Stub::VcodeLogin, login, ErrorCode::USER_INVALID_INPUT);
+        Call(&chat2Data::UserService_Stub::VcodeLogin, login, chat2data::ErrorCode::USER_INVALID_INPUT);
     }
 
     // 参数和底层依赖异常由响应错误码报告，失败响应保留业务字段的默认值。
     TEST_F(UserServiceImplTest, ReturnsProtocolErrorsWithoutResultFields)
     {
-        PasswdLoginRequest login;
+        chat2Data::PasswdLoginRequest login;
         login.set_request_id(prefix);
-        const auto invalid = Call(&UserService_Stub::PasswdLogin, login, ErrorCode::USER_INVALID_INPUT);
+        const auto invalid = Call(&chat2Data::UserService_Stub::PasswdLogin, login, chat2data::ErrorCode::USER_INVALID_INPUT);
         EXPECT_TRUE(invalid.session_id().empty());
 
-        ValidNicknameRequest nickname;
+        chat2Data::ValidNicknameRequest nickname;
         nickname.set_nickname(prefix);
-        Call(&UserService_Stub::ValidNickname, nickname, ErrorCode::USER_INVALID_INPUT);
+        Call(&chat2Data::UserService_Stub::ValidNickname, nickname, chat2data::ErrorCode::USER_INVALID_INPUT);
 
-        IsSessionValidRequest validation;
+        chat2Data::IsSessionValidRequest validation;
         validation.set_request_id(prefix);
         const auto session_id = Track("session", prefix);
         redis->set("session:" + session_id, "unexpected-cache-type");
         validation.set_session_id(session_id);
-        const auto failure = Call(&UserService_Stub::IsSessionValid, validation, ErrorCode::USER_BUSINESS_FAILED);
+        const auto failure = Call(&chat2Data::UserService_Stub::IsSessionValid, validation, chat2data::ErrorCode::USER_BUSINESS_FAILED);
         EXPECT_FALSE(failure.valid());
         EXPECT_TRUE(failure.user_id().empty());
     }

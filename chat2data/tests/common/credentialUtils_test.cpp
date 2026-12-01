@@ -5,7 +5,7 @@
 
 namespace
 {
-    using chat2Data::Utils;
+    using chat2data::Utils;
 
     // 会话 ID 和验证码 ID 使用固定长度的十六进制字符串，每次独立生成。
     TEST(CredentialUtilsTest, GeneratesDistinctHexIdentifiers)

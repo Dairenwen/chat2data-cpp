@@ -35,7 +35,7 @@ DECLARE_string(redis_password);
 
 namespace
 {
-    using namespace chat2Data;
+    using namespace chat2data;
 
     constexpr char kOwner[] = "file-test-owner";
     constexpr char kWorkbook[] = "Excel test bytes";
@@ -49,12 +49,12 @@ namespace
         {
         }
 
-        std::vector<WorksheetData> ParseWorkbook(const std::string &request_id, const std::string &fdfs_id) override
+        std::vector<chat2Data::WorksheetData> ParseWorkbook(const std::string &request_id, const std::string &fdfs_id) override
         {
             if (_parser)
                 return _parser->ParseWorkbook(request_id, fdfs_id);
 
-            std::vector<WorksheetData> sheets(2);
+            std::vector<chat2Data::WorksheetData> sheets(2);
             sheets[0].set_name("汇总");
             sheets[1].set_name("明细");
             for (auto &sheet : sheets)
@@ -76,7 +76,7 @@ namespace
         }
 
         std::vector<WorksheetMapping> ImportExcelData(const FileInfoEntity &file,
-                                                      const std::vector<WorksheetData> &sheets,
+                                                      const std::vector<chat2Data::WorksheetData> &sheets,
                                                       bool &import_started) override
         {
             EXPECT_EQ(file.status, kFileUploading);
@@ -96,7 +96,7 @@ namespace
             _imports.emplace(file.fileId, ImportedFile{*file.fdfsFileId, sheets, mappings});
             // 模拟下游已有写入，但调用方收到导入失败。
             if (fail_import)
-                throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
             return mappings;
         }
 
@@ -104,8 +104,8 @@ namespace
         {
             EXPECT_EQ(file.userId, kOwner);
             EXPECT_TRUE(file.fdfsFileId);
-            if (drop_error != ErrorCode::SUCCESS)
-                throw Chat2DataException(drop_error);
+            if (drop_error != chat2data::ErrorCode::SUCCESS)
+                throw chat2data::Chat2DataException(drop_error);
 
             std::lock_guard<std::mutex> guard(_mutex);
             const auto found = _imports.find(file.fileId);
@@ -116,7 +116,7 @@ namespace
             }
         }
 
-        FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &file, const std::string &table,
+        chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &file, const std::string &table,
                                                   int page, int page_size) override
         {
             EXPECT_EQ(file.userId, kOwner);
@@ -127,10 +127,10 @@ namespace
             const auto mapping = std::find_if(import.mappings.begin(), import.mappings.end(),
                                               [&](const WorksheetMapping &sheet) { return sheet.table_name == table; });
             if (mapping == import.mappings.end())
-                throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
 
             const auto &source = import.sheets[mapping - import.mappings.begin()];
-            FilePreviewSheet sheet;
+            chat2Data::FilePreviewSheet sheet;
             for (const auto &column : source.columns())
                 sheet.add_columns(column.name());
             sheet.set_total_rows(source.rows_size());
@@ -184,14 +184,14 @@ namespace
         // 测试在发请求前设置故障和同步点，所有在途请求结束后再修改。
         std::function<void(const FileInfoEntity &)> before_import;
         bool fail_import = false;
-        ErrorCode drop_error = ErrorCode::SUCCESS;
+        chat2data::ErrorCode drop_error = chat2data::ErrorCode::SUCCESS;
         bool sqlite_in_use = false;
 
     private:
         struct ImportedFile
         {
             std::string fdfs_id;
-            std::vector<WorksheetData> sheets;
+            std::vector<chat2Data::WorksheetData> sheets;
             std::vector<WorksheetMapping> mappings;
         };
 
@@ -210,14 +210,14 @@ namespace
     }
 
     template <typename Run>
-    void ExpectError(ErrorCode code, Run run)
+    void ExpectError(chat2data::ErrorCode code, Run run)
     {
         try
         {
             run();
             ADD_FAILURE() << "应返回业务错误 " << static_cast<int>(code);
         }
-        catch (const Chat2DataException &error)
+        catch (const chat2data::Chat2DataException &error)
         {
             EXPECT_EQ(error.Code(), code);
         }
@@ -229,7 +229,7 @@ namespace
         void SetUp() override
         {
             // 外键要求使用普通表，每个测试建立独立数据库并只清理本次创建的数据。
-            schema = "file_test_" + Utils::GenerateSecureId();
+            schema = "file_test_" + chat2data::Utils::GenerateSecureId();
             BreezeODB::mysql_settings mysql;
             mysql.host = FLAGS_mysql_host;
             mysql.port = FLAGS_mysql_port;
@@ -287,7 +287,7 @@ namespace
             return {
                 [this](const std::string &bytes) -> std::optional<std::string>
                 {
-                    auto id = "group1/M00/" + Utils::GenerateSecureId();
+                    auto id = "group1/M00/" + chat2data::Utils::GenerateSecureId();
                     std::lock_guard<std::mutex> guard(originals_mutex);
                     originals.emplace(id, bytes);
                     return id;
@@ -309,9 +309,9 @@ namespace
                 }};
         }
 
-        static FileInfo WorkbookInfo(const std::string &filename)
+        static chat2Data::FileInfo WorkbookInfo(const std::string &filename)
         {
-            FileInfo info;
+            chat2Data::FileInfo info;
             info.set_file_name(filename);
             info.set_file_ext("xlsx");
             info.set_file_size(sizeof(kWorkbook) - 1);
@@ -353,7 +353,7 @@ namespace
         EXPECT_TRUE(business->GetFileList(kOwner).empty());
 
         business->UploadFile("upload", kOwner, id, kWorkbook);
-        ExpectError(ErrorCode::FILE_ALREADY_UPLOADED, [&]
+        ExpectError(chat2data::ErrorCode::FILE_ALREADY_UPLOADED, [&]
                     { business->UploadFile("upload", kOwner, id, kWorkbook); });
         ASSERT_EQ(business->GetFileList(kOwner).size(), 1U);
         EXPECT_EQ(business->DownloadFile(kOwner, id), std::make_pair(std::string("年度报表.xlsx"), std::string(kWorkbook)));
@@ -365,7 +365,7 @@ namespace
         EXPECT_EQ(first.excel_data().sheets(1).total_pages(), 1);
         const auto second = business->PreviewExcel(kOwner, id, "汇总", 2, 2);
         EXPECT_EQ(second.excel_data().sheets(0).data(0).cells(0), "3");
-        ExpectError(ErrorCode::FILE_INVALID_INPUT, [&]
+        ExpectError(chat2data::ErrorCode::FILE_INVALID_INPUT, [&]
                     { business->PreviewExcel(kOwner, id, "汇总", 3, 2); });
 
         // 缓存命中时仍校验文件归属和状态。
@@ -378,14 +378,14 @@ namespace
         EXPECT_EQ(mappings[1].table_name, table_prefix + "2");
         EXPECT_GT(redis->pttl("file:" + id), 0);
         EXPECT_GT(redis->pttl("worksheet:" + id), 0);
-        ExpectError(ErrorCode::FILE_UNAVAILABLE, [&]
+        ExpectError(chat2data::ErrorCode::FILE_UNAVAILABLE, [&]
                     { business->GetWorksheetDBTables("other-user", id); });
         auto file = business->GetFileInfo(kOwner, id);
         file.status = kFileDeleting;
         FileData(database, redis).SaveFileCache(file);
-        ExpectError(ErrorCode::FILE_UNAVAILABLE, [&]
+        ExpectError(chat2data::ErrorCode::FILE_UNAVAILABLE, [&]
                     { business->GetFileInfo(kOwner, id); });
-        ExpectError(ErrorCode::FILE_UNAVAILABLE, [&]
+        ExpectError(chat2data::ErrorCode::FILE_UNAVAILABLE, [&]
                     { business->GetWorksheetDBTables(kOwner, id); });
 
         business->HandleFileChatSessionMap(kOwner, id, "chat-1");
@@ -410,8 +410,8 @@ namespace
         const auto id = RegisterExcel();
         const auto registered_at = ReadRecord(id)->uploadTime;
         downstream->fail_import = true;
-        downstream->drop_error = ErrorCode::FILE_BUSY;
-        ExpectError(ErrorCode::FILE_BUSY, [&]
+        downstream->drop_error = chat2data::ErrorCode::FILE_BUSY;
+        ExpectError(chat2data::ErrorCode::FILE_BUSY, [&]
                     { business->UploadFile("first", kOwner, id, kWorkbook); });
         EXPECT_TRUE(downstream->HasImportedFile(id));
         const auto failed = ReadRecord(id);
@@ -422,9 +422,9 @@ namespace
         ASSERT_EQ(originals.size(), 1U);
         EXPECT_TRUE(business->GetFileList(kOwner).empty());
 
-        downstream->drop_error = ErrorCode::SUCCESS;
+        downstream->drop_error = chat2data::ErrorCode::SUCCESS;
         // 附件大小有误时继续保留上一次的原件和上传中状态。
-        ExpectError(ErrorCode::FILE_INVALID_INPUT, [&]
+        ExpectError(chat2data::ErrorCode::FILE_INVALID_INPUT, [&]
                     { business->UploadFile("wrong-size", kOwner, id, "short"); });
         const auto unchanged = ReadRecord(id);
         ASSERT_TRUE(unchanged);
@@ -433,7 +433,7 @@ namespace
         EXPECT_EQ(*unchanged->fdfsFileId, *failed->fdfsFileId);
         EXPECT_EQ(originals.size(), 1U);
 
-        ExpectError(ErrorCode::FILE_DEPENDENCY_FAILED, [&]
+        ExpectError(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED, [&]
                     { business->UploadFile("second", kOwner, id, kWorkbook); });
         const auto pending = ReadRecord(id);
         ASSERT_TRUE(pending);
@@ -454,24 +454,24 @@ namespace
         auto dependency = std::make_unique<DownstreamStub>();
         auto *connections = dependency.get();
         FileServiceImpl service(FileBusiness(FileData(database, redis), MakeStorage(), std::move(dependency)));
-        UploadSQLiteFileRequest upload;
+        chat2Data::UploadSQLiteFileRequest upload;
         SetIdentity(upload);
         upload.set_filename("sales.db");
         std::string bytes(4096, '\0');
         bytes.replace(0, 15, "SQLite format 3");
         brpc::Controller upload_controller;
         upload_controller.request_attachment().append(bytes);
-        UploadSQLiteFileResponse uploaded;
+        chat2Data::UploadSQLiteFileResponse uploaded;
         service.UploadSQLiteFile(&upload_controller, &upload, &uploaded, nullptr);
         ASSERT_EQ(uploaded.error_code(), 0);
         EXPECT_EQ(uploaded.request_id(), upload.request_id());
         const auto id = uploaded.result().file_id();
         file_ids.push_back(id);
 
-        GetSQLiteFileRequest location;
+        chat2Data::GetSQLiteFileRequest location;
         SetIdentity(location);
         location.set_file_id(id);
-        GetSQLiteFileResponse located;
+        chat2Data::GetSQLiteFileResponse located;
         service.GetSQLiteFile(nullptr, &location, &located, nullptr);
         ASSERT_EQ(located.error_code(), 0);
         EXPECT_EQ(originals.at(located.result().fdfs_file_id()), bytes);
@@ -482,11 +482,11 @@ namespace
             EXPECT_TRUE(data.FindWorksheets(id).empty());
         }
 
-        DownloadFileRequest download;
+        chat2Data::DownloadFileRequest download;
         SetIdentity(download);
         download.set_file_id(id);
         brpc::Controller download_controller;
-        DownloadFileResponse downloaded;
+        chat2Data::DownloadFileResponse downloaded;
         service.DownloadFile(&download_controller, &download, &downloaded, nullptr);
         EXPECT_EQ(downloaded.error_code(), 0);
         EXPECT_EQ(downloaded.file_name(), "sales.db");
@@ -497,17 +497,17 @@ namespace
         original.pop_back();
         brpc::Controller failed_download;
         service.DownloadFile(&failed_download, &download, &downloaded, nullptr);
-        EXPECT_EQ(downloaded.error_code(), static_cast<int>(ErrorCode::FILE_STORAGE_FAILED));
+        EXPECT_EQ(downloaded.error_code(), static_cast<int>(chat2data::ErrorCode::FILE_STORAGE_FAILED));
         EXPECT_TRUE(downloaded.file_name().empty());
         EXPECT_TRUE(failed_download.response_attachment().empty());
 
-        DeleteFileRequest deletion;
+        chat2Data::DeleteFileRequest deletion;
         SetIdentity(deletion);
         deletion.set_file_id(id);
-        DeleteFileResponse deleted;
+        chat2Data::DeleteFileResponse deleted;
         connections->sqlite_in_use = true;
         service.DeleteFile(nullptr, &deletion, &deleted, nullptr);
-        EXPECT_EQ(deleted.error_code(), static_cast<int>(ErrorCode::FILE_SQLITE_IN_USE));
+        EXPECT_EQ(deleted.error_code(), static_cast<int>(chat2data::ErrorCode::FILE_SQLITE_IN_USE));
         EXPECT_EQ(ReadRecord(id)->status, kFileReady);
         connections->sqlite_in_use = false;
         service.DeleteFile(nullptr, &deletion, &deleted, nullptr);
@@ -522,14 +522,14 @@ namespace
         business->UploadFile("upload", kOwner, id, kWorkbook);
         ASSERT_EQ(business->GetWorksheetDBTables(kOwner, id).size(), 2U);
 
-        downstream->drop_error = ErrorCode::FILE_DEPENDENCY_FAILED;
-        ExpectError(ErrorCode::FILE_DEPENDENCY_FAILED, [&]
+        downstream->drop_error = chat2data::ErrorCode::FILE_DEPENDENCY_FAILED;
+        ExpectError(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED, [&]
                     { business->DeleteFile(kOwner, id); });
         ASSERT_EQ(ReadRecord(id)->status, kFileDeleting);
         EXPECT_EQ(redis->exists("file:" + id), 0);
         EXPECT_EQ(redis->exists("worksheet:" + id), 0);
         EXPECT_EQ(originals.size(), 1U);
-        downstream->drop_error = ErrorCode::SUCCESS;
+        downstream->drop_error = chat2data::ErrorCode::SUCCESS;
         business->DeleteFile(kOwner, id);
         EXPECT_FALSE(ReadRecord(id));
     }
@@ -539,7 +539,7 @@ namespace
     {
         const auto id = RegisterExcel();
         Execute(*database, "UPDATE tbl_fileInfo SET uploadTime = 0 WHERE fileId = '" + id + "'");
-        ExpectError(ErrorCode::FILE_UPLOAD_EXPIRED, [&] { business->UploadFile("expired", kOwner, id, kWorkbook); });
+        ExpectError(chat2data::ErrorCode::FILE_UPLOAD_EXPIRED, [&] { business->UploadFile("expired", kOwner, id, kWorkbook); });
         EXPECT_FALSE(ReadRecord(id));
     }
 
@@ -558,7 +558,7 @@ namespace
                 return;
             importing.set_value(*file.fdfsFileId);
             if (may_finish.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
-                throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
         };
 
         auto upload = std::async(std::launch::async, [&] { business->UploadFile("first", kOwner, id, kWorkbook); });
@@ -569,9 +569,9 @@ namespace
         EXPECT_EQ(*uploading->fdfsFileId, started.get());
         EXPECT_EQ(uploading->status, kFileUploading);
         // 导入期间文件行可查询，同一个文件的写操作仍被命名锁拦住。
-        ExpectError(ErrorCode::FILE_BUSY, [&] { business->UploadFile("duplicate", kOwner, id, kWorkbook); });
-        ExpectError(ErrorCode::FILE_BUSY, [&] { business->DeleteFile(kOwner, id); });
-        ExpectError(ErrorCode::FILE_UNAVAILABLE, [&] { business->GetFileInfo(kOwner, id); });
+        ExpectError(chat2data::ErrorCode::FILE_BUSY, [&] { business->UploadFile("duplicate", kOwner, id, kWorkbook); });
+        ExpectError(chat2data::ErrorCode::FILE_BUSY, [&] { business->DeleteFile(kOwner, id); });
+        ExpectError(chat2data::ErrorCode::FILE_UNAVAILABLE, [&] { business->GetFileInfo(kOwner, id); });
         business->UploadFile("another", kOwner, another, kWorkbook);
         EXPECT_EQ(business->GetFileList(kOwner).size(), 1U);
 
@@ -586,7 +586,7 @@ namespace
     {
         const auto id = RegisterExcel();
         business->UploadFile("upload", kOwner, id, kWorkbook);
-        const auto gate_id = Utils::GenerateSecureId();
+        const auto gate_id = chat2data::Utils::GenerateSecureId();
         // 暂停 DELETE，使测试能在第一次删缓存之后撤销专用客户端的 DEL 权限。
         const auto gate_name = "chat2data:file:" + gate_id;
         Execute(*database, "CREATE TRIGGER pause_file_delete BEFORE DELETE ON tbl_fileInfo FOR EACH ROW "
@@ -595,7 +595,7 @@ namespace
         acl_user = schema;
         auto restricted = redis_settings;
         restricted.user = acl_user;
-        restricted.passwd = Utils::GenerateSecureId();
+        restricted.passwd = chat2data::Utils::GenerateSecureId();
         redis->command<std::string>("ACL", "SETUSER", acl_user, "on", ">" + restricted.passwd,
                                     "~file:" + id, "~worksheet:" + id, "+del");
         FileBusiness deletion(FileData(database, Breezeredis::RedisFactory::create(restricted)),
@@ -606,7 +606,7 @@ namespace
             FileData data(database, redis);
             auto pause = data.LockOperation(gate_id);
             remove = std::async(std::launch::async, [&]
-                                { ExpectError(ErrorCode::FILE_CACHE_FAILED, [&]
+                                { ExpectError(chat2data::ErrorCode::FILE_CACHE_FAILED, [&]
                                               { deletion.DeleteFile(kOwner, id); }); });
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
             bool deleting = false;

@@ -10,15 +10,15 @@ namespace odb
   //
 
   inline
-  access::object_traits< ::chat2Data::FileInfoEntity >::id_type
-  access::object_traits< ::chat2Data::FileInfoEntity >::
+  access::object_traits< ::chat2data::FileInfoEntity >::id_type
+  access::object_traits< ::chat2data::FileInfoEntity >::
   id (const object_type& o)
   {
     return o.id;
   }
 
   inline
-  void access::object_traits< ::chat2Data::FileInfoEntity >::
+  void access::object_traits< ::chat2data::FileInfoEntity >::
   callback (database& db, object_type& x, callback_event e)
   {
     ODB_POTENTIALLY_UNUSED (db);
@@ -27,7 +27,7 @@ namespace odb
   }
 
   inline
-  void access::object_traits< ::chat2Data::FileInfoEntity >::
+  void access::object_traits< ::chat2data::FileInfoEntity >::
   callback (database& db, const object_type& x, callback_event e)
   {
     ODB_POTENTIALLY_UNUSED (db);
@@ -42,7 +42,7 @@ namespace odb
   //
 
   inline
-  void access::object_traits_impl< ::chat2Data::FileInfoEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::FileInfoEntity, id_mysql >::
   erase (database& db, const object_type& obj)
   {
     callback (db, obj, callback_event::pre_erase);
@@ -51,7 +51,7 @@ namespace odb
   }
 
   inline
-  void access::object_traits_impl< ::chat2Data::FileInfoEntity, id_mysql >::
+  void access::object_traits_impl< ::chat2data::FileInfoEntity, id_mysql >::
   load_ (statements_type& sts,
          object_type& obj,
          bool)

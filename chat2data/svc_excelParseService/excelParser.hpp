@@ -15,7 +15,7 @@ namespace chat2data
          * @brief 获取工作簿中的工作表原名。
          * @param path 本地 .xlsx 文件路径。
          * @return 按工作簿顺序排列的工作表名称。
-         * @throws chat2Data::Chat2DataException 工作簿无效或没有工作表。
+         * @throws chat2data::Chat2DataException 工作簿无效或没有工作表。
          */
         static std::vector<std::string> GetWorksheets(const std::string &path);
 
@@ -24,7 +24,7 @@ namespace chat2data
          * @param path 本地 .xlsx 文件路径。
          * @param worksheets 按原名精确匹配的工作表名称列表。
          * @return 按请求顺序排列的工作表数据，首行作为表头，数据行保留空单元格位置。
-         * @throws chat2Data::Chat2DataException 工作簿无效、工作表不存在、无数据结构或解析失败。
+         * @throws chat2data::Chat2DataException 工作簿无效、工作表不存在、无数据结构或解析失败。
          */
         static std::vector<chat2Data::WorksheetData> ParseExcel(const std::string &path, const std::vector<std::string> &worksheets);
     };

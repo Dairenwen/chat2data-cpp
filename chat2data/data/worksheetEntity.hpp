@@ -5,7 +5,7 @@
 
 #include <odb/core.hxx>
 
-namespace chat2Data
+namespace chat2data
 {
         // 自增主键记录同一工作簿中各工作表映射的写入顺序。
 #pragma db object table("tbl_worksheet") options("DEFAULT CHARACTER SET utf8mb4")

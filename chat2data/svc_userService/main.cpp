@@ -33,7 +33,7 @@ DEFINE_string(user_address, "", "注册的 RPC 地址，默认使用 dev-env-ser
 DEFINE_string(etcd_address, "http://dev-etcd:2379", "服务发现使用的 etcd 地址");
 DEFINE_string(registry_address, "", "服务注册使用的 etcd 地址，默认沿用 etcd_address");
 DEFINE_string(watch_service, "notifyService", "监听的通知服务注册名称");
-DEFINE_int32(notify_rpc_timeout_ms, chat2Data::kDefaultNotifyRpcTimeoutMs, "通知 RPC 超时，单位毫秒");
+DEFINE_int32(notify_rpc_timeout_ms, chat2data::kDefaultNotifyRpcTimeoutMs, "通知 RPC 超时，单位毫秒");
 
 namespace
 {
@@ -48,9 +48,9 @@ namespace
 
 int main(int argc, char **argv)
 {
-    using chat2Data::Chat2DataException;
-    using chat2Data::ErrorCode;
-    using chat2Data::Utils;
+    using chat2data::Chat2DataException;
+    using chat2data::ErrorCode;
+    using chat2data::Utils;
 
     gflags::ParseCommandLineFlags(&argc, &argv, true);
     ErrorCode startup_error;
@@ -114,6 +114,6 @@ int main(int argc, char **argv)
         // 底层异常统一使用启动失败错误码，日志只输出项目定义的错误描述。
         startup_error = ErrorCode::USER_SERVER_START_FAILED;
     }
-    ERR("用户服务错误码 {}，{}", static_cast<int>(startup_error), chat2Data::error2String(startup_error));
+    ERR("用户服务错误码 {}，{}", static_cast<int>(startup_error), chat2data::error2String(startup_error));
     return 1;
 }

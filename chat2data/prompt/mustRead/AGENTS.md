@@ -88,6 +88,12 @@
 | 命名空间     | snake_case       | `network_utils`   |
 | 文件名       | PascalCase       | `TcpServer.hpp`   |
 
+### 项目与协议命名空间
+
+- 手写 C++ 类型、工具、业务类、ODB 映射及测试中的项目代码统一使用 `chat2data`。
+- Protobuf 使用 `package chat2Data;`，生成的消息、服务基类和调用存根位于 `chat2Data`。
+- C++ 引用协议类型时使用 `chat2Data::类型名`，例如 `chat2data::UserServiceImpl` 继承 `chat2Data::UserService`。
+
 ### 命名原则
 
 1. 名称应准确表达用途，优先使用完整、清晰的英文单词。

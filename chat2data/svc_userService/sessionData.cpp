@@ -11,7 +11,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace chat2Data
+namespace chat2data
 {
     namespace
     {
@@ -59,10 +59,10 @@ namespace chat2Data
         if (session)
         {
             result.status = SessionStatus::Expired;
-            if (session->expiresAt > Utils::NowMs())
+            if (session->expiresAt > chat2data::Utils::NowMs())
             {
                 auto value = ToCache(*session);
-                if ((!fillCache || SaveCache(value)) && value.expiresAt > Utils::NowMs())
+                if ((!fillCache || SaveCache(value)) && value.expiresAt > chat2data::Utils::NowMs())
                     result = {SessionStatus::Found, std::move(value)};
             }
         }
@@ -76,8 +76,7 @@ namespace chat2Data
         using Query = odb::query<SessionEntity>;
         odb::transaction transaction(_database->begin());
         std::vector<CachedSession> sessions;
-        for (const auto &session : _database->query<SessionEntity>(
-                 Query::userId == userId && Query::expiresAt > Utils::NowMs()))
+        for (const auto &session : _database->query<SessionEntity>(Query::userId == userId && Query::expiresAt > chat2data::Utils::NowMs()))
             sessions.push_back(ToCache(session));
         transaction.commit();
         return sessions;
@@ -107,7 +106,7 @@ namespace chat2Data
     // TTL 取三天和会话剩余时间中的较小值，避免回填延长会话有效期。
     bool SessionData::SaveCache(const CachedSession &session)
     {
-        const auto now = Utils::NowMs();
+        const auto now = chat2data::Utils::NowMs();
         if (session.expiresAt <= now)
             return false;
         Json::Value value(Json::objectValue);
@@ -115,22 +114,22 @@ namespace chat2Data
         value["userId"] = session.userId;
         value["expiresAt"] = Json::UInt64(session.expiresAt);
         // 这里返回剩余时间和三天的较小值，避免回填延长会话有效期
-        Utils::WriteCache(*_redis, SessionKey(session.sessionId), value, std::min(kSessionLifetimeMs, session.expiresAt - now));
+        chat2data::Utils::WriteCache(*_redis, SessionKey(session.sessionId), value, std::min(kSessionLifetimeMs, session.expiresAt - now));
         return true;
     }
 
     // 读取会话并检查字段、会话 ID 和绝对过期时间。
     SessionResult SessionData::FindCache(const std::string &sessionId)
     {
-        const auto text = Utils::ReadCache(*_redis, SessionKey(sessionId));
+        const auto text = chat2data::Utils::ReadCache(*_redis, SessionKey(sessionId));
         if (!text)
             return {SessionStatus::NotFound, std::nullopt};
-        const auto value = Utils::ParseCacheJson(*text);
+        const auto value = chat2data::Utils::ParseCacheJson(*text);
         if (!value["sessionId"].isString() || value["sessionId"].asString() != sessionId ||
             !value["userId"].isString() || !value["expiresAt"].isUInt64())
-            throw Chat2DataException(ErrorCode::USER_CACHE_INVALID);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::USER_CACHE_INVALID);
         const auto expiresAt = value["expiresAt"].asUInt64();
-        if (expiresAt <= Utils::NowMs())
+        if (expiresAt <= chat2data::Utils::NowMs())
             return {SessionStatus::Expired, std::nullopt};
         return {SessionStatus::Found, CachedSession{sessionId, value["userId"].asString(), expiresAt}};
     }

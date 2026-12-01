@@ -23,10 +23,10 @@ namespace chat2data
 {
     namespace
     {
-        using chat2Data::ErrorCode;
+        using chat2data::ErrorCode;
         using chat2Data::FileService_Stub;
         using chat2Data::UserService_Stub;
-        using chat2Data::Utils;
+        using chat2data::Utils;
 
         // 将 RPC 调用结果封装为 HTTP 响应，若 result 为空则不返回 result 字段
         void Reply(httplib::Response &response, int status, const std::string &request_id, int code, const std::string &message, const Json::Value &result = {})
@@ -47,7 +47,7 @@ namespace chat2data
         // 将错误码和错误信息封装为 HTTP 响应
         void ReplyError(httplib::Response &response, int status, const std::string &request_id, ErrorCode code)
         {
-            Reply(response, status, request_id, static_cast<int>(code), chat2Data::error2String(code));
+            Reply(response, status, request_id, static_cast<int>(code), chat2data::error2String(code));
         }
 
         // 优先使用查询参数中的请求 ID，JSON 请求也可从请求体取值。

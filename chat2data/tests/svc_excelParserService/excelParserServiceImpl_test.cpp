@@ -11,8 +11,8 @@
 
 namespace
 {
-    using chat2Data::ErrorCode;
-    using namespace chat2Data;
+    using chat2data::ErrorCode;
+    using namespace chat2data;
 
     constexpr char kWorkbook[] = "group1/M00/00/00/workbook.xlsx";
     constexpr char kCorruptWorkbook[] = "group1/M00/00/00/corrupt.xlsx";
@@ -49,18 +49,18 @@ namespace
         }
 
         template <typename Request, typename Response>
-        void Call(void (ExcelParserService_Stub::*method)(google::protobuf::RpcController *, const Request *,
+        void Call(void (chat2Data::ExcelParserService_Stub::*method)(google::protobuf::RpcController *, const Request *,
                                                           Response *, google::protobuf::Closure *),
-                  const Request &request, Response &response, ErrorCode expected)
+                  const Request &request, Response &response, chat2data::ErrorCode expected)
         {
-            ExcelParserService_Stub stub(&_channel);
+            chat2Data::ExcelParserService_Stub stub(&_channel);
             brpc::Controller controller;
             (stub.*method)(&controller, &request, &response, nullptr);
             ASSERT_FALSE(controller.Failed()) << controller.ErrorText();
             EXPECT_EQ(response.request_id(), request.request_id());
             EXPECT_EQ(response.error_code(), static_cast<int>(expected));
-            EXPECT_EQ(response.error_msg(), expected == ErrorCode::SUCCESS ? "" : chat2Data::error2String(expected));
-            if (expected != ErrorCode::SUCCESS)
+            EXPECT_EQ(response.error_msg(), expected == chat2data::ErrorCode::SUCCESS ? "" : chat2data::error2String(expected));
+            if (expected != chat2data::ErrorCode::SUCCESS)
                 EXPECT_TRUE(response.worksheets().empty());
         }
 
@@ -97,23 +97,23 @@ namespace
 
     TEST_F(ExcelParserServiceTest, ReturnsCompleteResultsAndDownloadsOncePerRpc)
     {
-        GetWorksheetsRequest list;
+        chat2Data::GetWorksheetsRequest list;
         list.set_request_id("list-worksheets");
         list.set_fdfs_file_id(kWorkbook);
-        GetWorksheetsResponse listed;
-        Call(&ExcelParserService_Stub::GetWorksheets, list, listed, ErrorCode::SUCCESS);
+        chat2Data::GetWorksheetsResponse listed;
+        Call(&chat2Data::ExcelParserService_Stub::GetWorksheets, list, listed, chat2data::ErrorCode::SUCCESS);
         ASSERT_EQ(listed.worksheets_size(), 3);
         EXPECT_EQ(listed.worksheets(0), "销售记录");
         EXPECT_EQ(listed.worksheets(1), "员工名单");
         EXPECT_EQ(listed.worksheets(2), "备注 表");
 
-        ParseExcelRequest parse;
+        chat2Data::ParseExcelRequest parse;
         parse.set_request_id("parse-worksheets");
         parse.set_fdfs_file_id(kWorkbook);
         parse.add_worksheets(listed.worksheets(2));
         parse.add_worksheets(listed.worksheets(0));
-        ParseExcelResponse parsed;
-        Call(&ExcelParserService_Stub::ParseExcel, parse, parsed, ErrorCode::SUCCESS);
+        chat2Data::ParseExcelResponse parsed;
+        Call(&chat2Data::ExcelParserService_Stub::ParseExcel, parse, parsed, chat2data::ErrorCode::SUCCESS);
         ASSERT_EQ(parsed.worksheets_size(), 2);
         EXPECT_EQ(parsed.worksheets(0).name(), "备注 表");
         EXPECT_EQ(parsed.worksheets(1).name(), "销售记录");
@@ -123,43 +123,43 @@ namespace
 
     TEST_F(ExcelParserServiceTest, RejectsInvalidRequestsBeforeDownload)
     {
-        GetWorksheetsRequest list;
+        chat2Data::GetWorksheetsRequest list;
         list.set_request_id("invalid-file-id");
         list.set_fdfs_file_id("workbook.xlsx");
-        GetWorksheetsResponse listed;
-        Call(&ExcelParserService_Stub::GetWorksheets, list, listed, ErrorCode::EXCEL_INVALID_INPUT);
+        chat2Data::GetWorksheetsResponse listed;
+        Call(&chat2Data::ExcelParserService_Stub::GetWorksheets, list, listed, chat2data::ErrorCode::EXCEL_INVALID_INPUT);
         list.set_fdfs_file_id(kWorkbook);
         list.clear_request_id();
-        Call(&ExcelParserService_Stub::GetWorksheets, list, listed, ErrorCode::EXCEL_INVALID_INPUT);
+        Call(&chat2Data::ExcelParserService_Stub::GetWorksheets, list, listed, chat2data::ErrorCode::EXCEL_INVALID_INPUT);
 
-        ParseExcelRequest parse;
+        chat2Data::ParseExcelRequest parse;
         parse.set_request_id("invalid-worksheet");
         parse.set_fdfs_file_id(kWorkbook);
-        ParseExcelResponse parsed;
-        Call(&ExcelParserService_Stub::ParseExcel, parse, parsed, ErrorCode::EXCEL_INVALID_INPUT);
+        chat2Data::ParseExcelResponse parsed;
+        Call(&chat2Data::ExcelParserService_Stub::ParseExcel, parse, parsed, chat2data::ErrorCode::EXCEL_INVALID_INPUT);
         parse.add_worksheets("");
-        Call(&ExcelParserService_Stub::ParseExcel, parse, parsed, ErrorCode::EXCEL_INVALID_INPUT);
+        Call(&chat2Data::ExcelParserService_Stub::ParseExcel, parse, parsed, chat2data::ErrorCode::EXCEL_INVALID_INPUT);
         EXPECT_EQ(DownloadCount(), 0u);
     }
 
     TEST_F(ExcelParserServiceTest, ReportsDownloadAndWorkbookFailuresAndDropsPartialResults)
     {
-        GetWorksheetsRequest list;
+        chat2Data::GetWorksheetsRequest list;
         list.set_request_id("download-failed");
         list.set_fdfs_file_id(kMissingWorkbook);
-        GetWorksheetsResponse listed;
-        Call(&ExcelParserService_Stub::GetWorksheets, list, listed, ErrorCode::EXCEL_DOWNLOAD_FAILED);
+        chat2Data::GetWorksheetsResponse listed;
+        Call(&chat2Data::ExcelParserService_Stub::GetWorksheets, list, listed, chat2data::ErrorCode::EXCEL_DOWNLOAD_FAILED);
         list.set_request_id("invalid-xlsx");
         list.set_fdfs_file_id(kCorruptWorkbook);
-        Call(&ExcelParserService_Stub::GetWorksheets, list, listed, ErrorCode::EXCEL_WORKBOOK_INVALID);
+        Call(&chat2Data::ExcelParserService_Stub::GetWorksheets, list, listed, chat2data::ErrorCode::EXCEL_WORKBOOK_INVALID);
 
-        ParseExcelRequest parse;
+        chat2Data::ParseExcelRequest parse;
         parse.set_request_id("missing-worksheet");
         parse.set_fdfs_file_id(kWorkbook);
         parse.add_worksheets("销售记录");
         parse.add_worksheets("销售记录 ");
-        ParseExcelResponse parsed;
-        Call(&ExcelParserService_Stub::ParseExcel, parse, parsed, ErrorCode::EXCEL_WORKSHEET_NOT_FOUND);
+        chat2Data::ParseExcelResponse parsed;
+        Call(&chat2Data::ExcelParserService_Stub::ParseExcel, parse, parsed, chat2data::ErrorCode::EXCEL_WORKSHEET_NOT_FOUND);
         EXPECT_EQ(DownloadCount(), 3u);
     }
 }

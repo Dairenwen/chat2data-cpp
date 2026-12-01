@@ -98,7 +98,7 @@ namespace
         Post("register", {{"nickname", nickname}, {"email", "another-" + email}, {"password", password}},
              ErrorCode::USER_NICKNAME_TAKEN);
         // 4.注册成功后，用户数据应已写入数据库，状态为离线。
-        chat2Data::UserData users(database, redis);
+        chat2data::UserData users(database, redis);
         const auto registered = users.FindByEmail(email);
         ASSERT_TRUE(registered);
         ASSERT_FALSE(registered->userId.empty());
@@ -118,7 +118,7 @@ namespace
         Track("session", second_id);
         EXPECT_TRUE(first_id != second_id);
         // 6.会话登录只恢复当前会话，到期时间沿用数据库中的原值，不能擅自延长会话有效期
-        chat2Data::SessionData sessions(database, redis);
+        chat2data::SessionData sessions(database, redis);
         // 会话登录只恢复当前会话，到期时间沿用数据库中的原值。
         const auto before_login = sessions.Find(first_id);
         ASSERT_TRUE(before_login.session);

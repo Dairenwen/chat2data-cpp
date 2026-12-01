@@ -20,9 +20,9 @@ namespace chat2data
 {
     namespace
     {
-        using chat2Data::Chat2DataException;
-        using chat2Data::ErrorCode;
-        using chat2Data::Utils;
+        using chat2data::Chat2DataException;
+        using chat2data::ErrorCode;
+        using chat2data::Utils;
         using chat2Data::WorksheetData;
         using OpenXLSX::XLValueType;
 

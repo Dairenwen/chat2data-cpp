@@ -15,7 +15,7 @@ namespace sw::redis
     class Redis;
 }
 
-namespace chat2Data
+namespace chat2data
 {
     inline constexpr char kFilePending[] = "pending";     // 文件上传中，未完成上传前的临时状态
     inline constexpr char kFileUploading[] = "uploading"; // 文件上传中，已完成上传前的临时状态
@@ -36,7 +36,7 @@ namespace chat2Data
         /**
          * @brief 在专用连接上尝试获取文件操作锁。
          * @param file_id 业务文件 ID。
-         * @throws Chat2DataException 锁被占用时报告 FILE_BUSY，GET_LOCK 返回 NULL 时报告 FILE_BUSINESS_FAILED。
+         * @throws chat2data::Chat2DataException 锁被占用时报告 FILE_BUSY，GET_LOCK 返回 NULL 时报告 FILE_BUSINESS_FAILED。
          */
         FileOperation(odb::database &database, const std::string &file_id);
         ~FileOperation();

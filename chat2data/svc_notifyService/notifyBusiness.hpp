@@ -35,7 +35,7 @@ namespace chat2data
          * @brief 校验收件人和验证码，将验证码邮件提交到队列。
          * @param request 包含收件邮箱和保留前导零的六位数字验证码。
          * @return 本次任务的 future。SMTP 接收邮件后结果为 true，任务拒绝或发送失败时为 false。
-         * @throws chat2Data::Chat2DataException 收件邮箱或验证码无效。
+         * @throws chat2data::Chat2DataException 收件邮箱或验证码无效。
          */
         std::future<bool> SendVerifyCode(const chat2Data::SendVerifyCodeRequest &request);
 
@@ -43,7 +43,7 @@ namespace chat2data
          * @brief 校验并提交包含 HTML 正文和可选附件的普通邮件。
          * @param request 包含收件邮箱、主题、HTML 正文及附件的原始字节。
          * @return 本次任务的 future。SMTP 接收邮件后结果为 true，任务拒绝或发送失败时为 false。
-         * @throws chat2Data::Chat2DataException 收件邮箱、主题、附件文件名或 MIME 类型无效。
+         * @throws chat2data::Chat2DataException 收件邮箱、主题、附件文件名或 MIME 类型无效。
          */
         std::future<bool> SendEmail(const chat2Data::SendEmailRequest &request);
 

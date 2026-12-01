@@ -8,7 +8,7 @@ namespace chat2data
     namespace
     {
         constexpr unsigned kMaxColumnNameLength = 64; // 规范化后最多保留 64 个字符，汉字按一个完整 UTF-8 字符处理
-        using chat2Data::Utils;
+        using chat2data::Utils;
         using Type = ExcelSampleType;
 
         // 列名允许 CJK 统一汉字、扩展 A、兼容汉字及表意数字零「〇」。

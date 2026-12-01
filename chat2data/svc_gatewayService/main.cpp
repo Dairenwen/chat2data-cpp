@@ -44,7 +44,7 @@ int main(int argc, char **argv)
         return 1;
     }
     BreezeLog::Logger::setLevel(level);
-    if (!chat2Data::Utils::IsValidPort(FLAGS_gateway_port))
+    if (!chat2data::Utils::IsValidPort(FLAGS_gateway_port))
     {
         ERR("无效的网关端口: {}", FLAGS_gateway_port);
         return 1;

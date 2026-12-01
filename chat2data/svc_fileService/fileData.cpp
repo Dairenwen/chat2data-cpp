@@ -13,7 +13,7 @@
 #include <sw/redis++/redis++.h>
 #include <utility>
 
-namespace chat2Data
+namespace chat2data
 {
     namespace
     {
@@ -29,12 +29,12 @@ namespace chat2Data
             if (!text)
                 return std::nullopt;
 
-            const auto data = Utils::ParseJsonObject(*text);
+            const auto data = chat2data::Utils::ParseJsonObject(*text);
             if (data.isNull() || data["fileId"] != file_id || !data["fileName"].isString() ||
                 !data["fileExt"].isString() || !data["fileSize"].isUInt64() ||
                 !data["uploadTime"].isUInt64() || !data["fdfsFileId"].isString() ||
                 !data["userId"].isString() || !data["status"].isString())
-                throw Chat2DataException(ErrorCode::FILE_CACHE_FAILED);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_CACHE_FAILED);
 
             FileInfoEntity file;
             file.fileId = file_id;
@@ -70,9 +70,9 @@ namespace chat2Data
             throw;
         }
         if (lock_result == 0)
-            throw Chat2DataException(ErrorCode::FILE_BUSY);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_BUSY);
         if (lock_result != 1)
-            throw Chat2DataException(ErrorCode::FILE_BUSINESS_FAILED);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_BUSINESS_FAILED);
     }
 
     FileOperation::~FileOperation()
@@ -181,12 +181,12 @@ namespace chat2Data
     {
         const auto value = BreezeUtil::JSON::unserialize(text);
         if (!value || !value->isArray() || value->empty())
-            throw Chat2DataException(ErrorCode::FILE_CACHE_FAILED);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_CACHE_FAILED);
         std::vector<WorksheetMapping> sheets;
         for (const auto &row : *value)
         {
             if (!row.isObject() || !row["worksheetName"].isString() || !row["tableName"].isString())
-                throw Chat2DataException(ErrorCode::FILE_CACHE_FAILED);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_CACHE_FAILED);
             sheets.push_back({row["worksheetName"].asString(), row["tableName"].asString()});
         }
         return sheets;
@@ -203,8 +203,8 @@ namespace chat2Data
         value["fdfsFileId"] = *file.fdfsFileId;
         value["userId"] = file.userId;
         value["status"] = file.status;
-        // Utils::WriteCache 执行 MULTI → HSET file:<fileId> data <JSON> → PEXPIRE file:<fileId> 259200000 → EXEC。
-        Utils::WriteCache(*_redis, FileKey(file.fileId), value, kFileCacheTtlMs);
+        // chat2data::Utils::WriteCache 执行 MULTI → HSET file:<fileId> data <JSON> → PEXPIRE file:<fileId> 259200000 → EXEC。
+        chat2data::Utils::WriteCache(*_redis, FileKey(file.fileId), value, kFileCacheTtlMs);
     }
 
     void FileData::SaveWorksheetCache(const std::string &file_id, const std::vector<WorksheetMapping> &worksheets)
@@ -217,8 +217,8 @@ namespace chat2Data
             row["tableName"] = sheet.table_name;
             value.append(std::move(row));
         }
-        // Utils::WriteCache 执行 MULTI → HSET worksheet:<fileId> data <JSON数组> → PEXPIRE worksheet:<fileId> 3600000 → EXEC。
-        Utils::WriteCache(*_redis, WorksheetKey(file_id), value, kWorksheetCacheTtlMs);
+        // chat2data::Utils::WriteCache 执行 MULTI → HSET worksheet:<fileId> data <JSON数组> → PEXPIRE worksheet:<fileId> 3600000 → EXEC。
+        chat2data::Utils::WriteCache(*_redis, WorksheetKey(file_id), value, kWorksheetCacheTtlMs);
     }
 
     void FileData::ClearCache(const std::string &file_id)

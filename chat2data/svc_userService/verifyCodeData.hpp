@@ -10,7 +10,7 @@ namespace sw::redis
     class Redis;
 }
 
-namespace chat2Data
+namespace chat2data
 {
     struct CachedVerifyCode
     {

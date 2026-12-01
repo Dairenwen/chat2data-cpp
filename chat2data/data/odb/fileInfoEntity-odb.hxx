@@ -39,17 +39,17 @@ namespace odb
   // FileInfoEntity
   //
   template <>
-  struct class_traits< ::chat2Data::FileInfoEntity >
+  struct class_traits< ::chat2data::FileInfoEntity >
   {
     static const class_kind kind = class_object;
   };
 
   template <>
-  class access::object_traits< ::chat2Data::FileInfoEntity >
+  class access::object_traits< ::chat2data::FileInfoEntity >
   {
     public:
-    typedef ::chat2Data::FileInfoEntity object_type;
-    typedef ::chat2Data::FileInfoEntity* pointer_type;
+    typedef ::chat2data::FileInfoEntity object_type;
+    typedef ::chat2data::FileInfoEntity* pointer_type;
     typedef odb::pointer_traits<pointer_type> pointer_traits;
 
     static const bool polymorphic = false;
@@ -92,7 +92,7 @@ namespace odb
   // FileInfoEntity
   //
   template <typename A>
-  struct query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >
+  struct query_columns< ::chat2data::FileInfoEntity, id_mysql, A >
   {
     // id
     //
@@ -204,59 +204,59 @@ namespace odb
   };
 
   template <typename A>
-  const typename query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::id_type_
-  query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::id_type_
+  query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::
   id (A::table_name, "`id`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::fileId_type_
-  query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::fileId_type_
+  query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::
   fileId (A::table_name, "`fileId`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::fileName_type_
-  query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::fileName_type_
+  query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::
   fileName (A::table_name, "`fileName`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::fileExt_type_
-  query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::fileExt_type_
+  query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::
   fileExt (A::table_name, "`fileExt`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::fileSize_type_
-  query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::fileSize_type_
+  query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::
   fileSize (A::table_name, "`fileSize`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::uploadTime_type_
-  query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::uploadTime_type_
+  query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::
   uploadTime (A::table_name, "`uploadTime`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::fdfsFileId_type_
-  query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::fdfsFileId_type_
+  query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::
   fdfsFileId (A::table_name, "`fdfsFileId`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::userId_type_
-  query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::userId_type_
+  query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::
   userId (A::table_name, "`userId`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::status_type_
-  query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::status_type_
+  query_columns< ::chat2data::FileInfoEntity, id_mysql, A >::
   status (A::table_name, "`status`", 0);
 
   template <typename A>
-  struct pointer_query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >:
-    query_columns< ::chat2Data::FileInfoEntity, id_mysql, A >
+  struct pointer_query_columns< ::chat2data::FileInfoEntity, id_mysql, A >:
+    query_columns< ::chat2data::FileInfoEntity, id_mysql, A >
   {
   };
 
   template <>
-  class access::object_traits_impl< ::chat2Data::FileInfoEntity, id_mysql >:
-    public access::object_traits< ::chat2Data::FileInfoEntity >
+  class access::object_traits_impl< ::chat2data::FileInfoEntity, id_mysql >:
+    public access::object_traits< ::chat2data::FileInfoEntity >
   {
     public:
     struct id_image_type
@@ -421,8 +421,8 @@ namespace odb
   };
 
   template <>
-  class access::object_traits_impl< ::chat2Data::FileInfoEntity, id_common >:
-    public access::object_traits_impl< ::chat2Data::FileInfoEntity, id_mysql >
+  class access::object_traits_impl< ::chat2data::FileInfoEntity, id_common >:
+    public access::object_traits_impl< ::chat2data::FileInfoEntity, id_mysql >
   {
   };
 

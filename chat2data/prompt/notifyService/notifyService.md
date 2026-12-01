@@ -129,7 +129,7 @@ service NotifyService {
 5. 跟随现有 `BREEZEKIT_SOURCE_DIR` 源码接入方式，编译复用的 `BreezeCode.cpp` 和 `BreezeEtcd.cpp`，使用已有 `chat2data_common` 的 BreezeLog 与 BreezeUtil。用 BreezeKit 的 `cmake/dependencies/code.cmake` 查找 `CURL::libcurl`，复用 RPC、etcd 依赖脚本，并链接 `notify_service_proto`、brpc、gflags、etcd-cpp-api 及线程库。静态链接依赖顺序参照[用户服务 CMake](../../svc_userService/CMakeLists.txt)。
 6. 后续实现时，在 `tests/svc_notifyService/` 用 Google Test 和 CTest 验证两个 RPC。测试应当为真实的业务调用流程，实现简单，代码清晰可读，写好配套注释，并确保编译通过。
 
-服务实现类使用 `chat2data` 命名空间，协议和公共错误类型使用现有的 `chat2Data`，BreezeCode 类型使用 `Breezecode`。自有资源采用 RAII，Protobuf RPC 回调签名沿用框架规定的非拥有指针。代码与文档遵循[项目规则](../mustRead/AGENTS.md)。
+服务实现类和公共错误类型使用 `chat2data` 命名空间，协议生成类型使用 `chat2Data`，BreezeCode 类型使用 `Breezecode`。自有资源采用 RAII，Protobuf RPC 回调签名沿用框架规定的非拥有指针。代码与文档遵循[项目规则](../mustRead/AGENTS.md)。
 
 ## 依赖库及参考代码
 

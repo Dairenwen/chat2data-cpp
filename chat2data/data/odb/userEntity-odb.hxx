@@ -39,17 +39,17 @@ namespace odb
   // UserEntity
   //
   template <>
-  struct class_traits< ::chat2Data::UserEntity >
+  struct class_traits< ::chat2data::UserEntity >
   {
     static const class_kind kind = class_object;
   };
 
   template <>
-  class access::object_traits< ::chat2Data::UserEntity >
+  class access::object_traits< ::chat2data::UserEntity >
   {
     public:
-    typedef ::chat2Data::UserEntity object_type;
-    typedef ::chat2Data::UserEntity* pointer_type;
+    typedef ::chat2data::UserEntity object_type;
+    typedef ::chat2data::UserEntity* pointer_type;
     typedef odb::pointer_traits<pointer_type> pointer_traits;
 
     static const bool polymorphic = false;
@@ -92,7 +92,7 @@ namespace odb
   // UserEntity
   //
   template <typename A>
-  struct query_columns< ::chat2Data::UserEntity, id_mysql, A >
+  struct query_columns< ::chat2data::UserEntity, id_mysql, A >
   {
     // id
     //
@@ -168,44 +168,44 @@ namespace odb
   };
 
   template <typename A>
-  const typename query_columns< ::chat2Data::UserEntity, id_mysql, A >::id_type_
-  query_columns< ::chat2Data::UserEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::UserEntity, id_mysql, A >::id_type_
+  query_columns< ::chat2data::UserEntity, id_mysql, A >::
   id (A::table_name, "`id`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::UserEntity, id_mysql, A >::userId_type_
-  query_columns< ::chat2Data::UserEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::UserEntity, id_mysql, A >::userId_type_
+  query_columns< ::chat2data::UserEntity, id_mysql, A >::
   userId (A::table_name, "`userId`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::UserEntity, id_mysql, A >::nickname_type_
-  query_columns< ::chat2Data::UserEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::UserEntity, id_mysql, A >::nickname_type_
+  query_columns< ::chat2data::UserEntity, id_mysql, A >::
   nickname (A::table_name, "`nickname`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::UserEntity, id_mysql, A >::email_type_
-  query_columns< ::chat2Data::UserEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::UserEntity, id_mysql, A >::email_type_
+  query_columns< ::chat2data::UserEntity, id_mysql, A >::
   email (A::table_name, "`email`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::UserEntity, id_mysql, A >::password_type_
-  query_columns< ::chat2Data::UserEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::UserEntity, id_mysql, A >::password_type_
+  query_columns< ::chat2data::UserEntity, id_mysql, A >::
   password (A::table_name, "`password`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::UserEntity, id_mysql, A >::status_type_
-  query_columns< ::chat2Data::UserEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::UserEntity, id_mysql, A >::status_type_
+  query_columns< ::chat2data::UserEntity, id_mysql, A >::
   status (A::table_name, "`status`", 0);
 
   template <typename A>
-  struct pointer_query_columns< ::chat2Data::UserEntity, id_mysql, A >:
-    query_columns< ::chat2Data::UserEntity, id_mysql, A >
+  struct pointer_query_columns< ::chat2data::UserEntity, id_mysql, A >:
+    query_columns< ::chat2data::UserEntity, id_mysql, A >
   {
   };
 
   template <>
-  class access::object_traits_impl< ::chat2Data::UserEntity, id_mysql >:
-    public access::object_traits< ::chat2Data::UserEntity >
+  class access::object_traits_impl< ::chat2data::UserEntity, id_mysql >:
+    public access::object_traits< ::chat2data::UserEntity >
   {
     public:
     struct id_image_type
@@ -353,8 +353,8 @@ namespace odb
   };
 
   template <>
-  class access::object_traits_impl< ::chat2Data::UserEntity, id_common >:
-    public access::object_traits_impl< ::chat2Data::UserEntity, id_mysql >
+  class access::object_traits_impl< ::chat2data::UserEntity, id_common >:
+    public access::object_traits_impl< ::chat2data::UserEntity, id_mysql >
   {
   };
 

@@ -20,7 +20,7 @@
 #include <sw/redis++/queued_redis.h>
 #include <utility>
 
-namespace chat2Data
+namespace chat2data
 {
     namespace
     {
@@ -391,5 +391,202 @@ namespace chat2Data
             uuid += digits[(value >> shift) & 0x0f];
         }
         return uuid;
+    }
+
+    // 判断是否被引用，被引用的内容不能作为SQL关键字
+    bool SQLValidator::Token::is(std::string_view value) const
+    {
+        return kind != Kind::Quoted && text == value;
+    }
+
+    // 全部转换为小写后判断是否是关键字
+    bool SQLValidator::isWord(unsigned char ch)
+    {
+        const auto lower = chat2data::Utils::ToAsciiLower(static_cast<char>(ch));
+        return (lower >= 'a' && lower <= 'z') || chat2data::Utils::IsAsciiDigit(static_cast<char>(ch)) || ch == '_' || ch == '$' || ch >= 128;
+    }
+
+    // 查找指定内容是否在给定集合中，按原值精确比较
+    bool SQLValidator::oneOf(std::string_view text, std::initializer_list<std::string_view> choices)
+    {
+        return std::find(choices.begin(), choices.end(), text) != choices.end();
+    }
+
+    // 负责读取引用的内容
+    bool SQLValidator::readQuoted(std::string_view &sql, bool mysql, std::vector<Token> &tokens)
+    {
+        const char close = sql.front() == '[' ? ']' : sql.front();
+        for (std::size_t i = 1; i < sql.size(); ++i)
+        {
+            // MySQL 的反斜杠含义随会话模式变化。带反斜杠的值通过占位符传入。
+            if (mysql && sql[i] == '\\')
+                return false;
+            if (sql[i] != close)
+                continue;
+            if (close != ']' && i + 1 < sql.size() && sql[i + 1] == close)
+            {
+                ++i;
+                continue;
+            }
+            tokens.push_back({Kind::Quoted, chat2data::Utils::ToAsciiLower(sql.substr(1, i - 1))});
+            sql.remove_prefix(i + 1);
+            return true;
+        }
+        return false;
+    }
+
+    // 例如 SELECT id FROM orders; -- 备注。先区分注释和引用，再判断语句是否结束。
+    std::string_view SQLValidator::tokenize(std::string_view sql, bool mysql, std::vector<Token> &tokens)
+    {
+        tokens.clear();
+        // 1.拒绝空字节；
+        if (sql.find('\0') != sql.npos)
+            return "SQL 含有空字节";
+
+        bool ended = false;
+        while (!sql.empty())
+        {
+            // 跳过首尾空白：空格、\t、\n、\r、\f、\v
+            if (chat2data::Utils::TrimAsciiWhitespace(sql.substr(0, 1)).empty())
+            {
+                sql.remove_prefix(1);
+                continue;
+            }
+            const auto first = static_cast<unsigned char>(sql.front());
+            const auto afterDash = sql.size() > 2 ? static_cast<unsigned char>(sql[2]) : 0xff;
+            const bool dashComment = sql.substr(0, 2) == "--" && (!mysql || afterDash <= ' ' || afterDash == 0x7f);
+            if (dashComment || (mysql && first == '#'))
+            {
+                const auto end = sql.find('\n');
+                const auto line = sql.substr(0, end);
+                if (const auto cr = line.find('\r'); cr != line.npos && (end == sql.npos || cr + 1 != end))
+                    return "SQL 行注释中含有单独的回车";
+                if (end == sql.npos)
+                    break;
+                sql.remove_prefix(end + 1);
+                continue;
+            }
+            if (sql.substr(0, 2) == "/*")
+            {
+                if (mysql && (sql.substr(0, 3) == "/*!" || sql.substr(0, 3) == "/*+"))
+                    return "SQL 含有可执行注释或优化器提示";
+                const auto end = sql.find("*/", 2);
+                if (end == sql.npos)
+                    return "SQL 注释缺少结束符";
+                if (mysql && sql.substr(2, end - 2).find("/*") != sql.npos)
+                    return "SQL 含有嵌套注释";
+                sql.remove_prefix(end + 2);
+                continue;
+            }
+            // 每次只允许一条SQL语句执行，因此 SELECT 1; DROP TABLE x 会被拒绝
+            if (ended)
+                return "每次只执行一条 SQL";
+            if (first == ';')
+            {
+                ended = true;
+                sql.remove_prefix(1);
+            }
+            else if (first == '\'' || first == '"' || first == 0x60 || (!mysql && first == '['))
+            {
+                // 遇到 '、"、`，或非 MySQL 的 [，调用 readQuoted
+                if (!readQuoted(sql, mysql, tokens))
+                    return "SQL 引用不完整或使用了反斜杠，请用占位符传值";
+            }
+            else if (isWord(first))
+            {
+                // 连续 isWord 字符组成一个 Word token，统一转小写
+                const auto end = std::find_if_not(sql.begin(), sql.end(), isWord);
+                const auto length = static_cast<std::size_t>(end - sql.begin());
+                tokens.push_back({Kind::Word, chat2data::Utils::ToAsciiLower(sql.substr(0, length))});
+                sql.remove_prefix(length);
+            }
+            else
+            {
+                // 其他字符：每个字符生成一个 Symbol token
+                tokens.push_back({Kind::Symbol, std::string(1, sql.front())});
+                sql.remove_prefix(1);
+            }
+        }
+        return {};
+    }
+
+    std::string_view SQLValidator::Check(std::string_view sql, SQLDialect dialect, SQLAccess access)
+    {
+        std::vector<Token> tokens;
+        if (const auto error = tokenize(sql, dialect == SQLDialect::MySQL, tokens); !error.empty())
+            return error;
+        // 必须要以普通命令词开头
+        if (tokens.empty() || tokens.front().kind != Kind::Word)
+            return "SQL 缺少可识别的命令";
+        const auto &command = tokens.front().text; // 取第一个token的text
+        if (access == SQLAccess::Read)
+        {
+            // 读命令只允许select，Mysql下额外允许show、desc、describe
+            if (command != "select" && !(dialect == SQLDialect::MySQL && oneOf(command, {"show", "desc", "describe"})))
+                return "查询入口只接受受支持的读取命令";
+        }
+        else if (command == "create")
+        {
+            // create命令只允许后面接table、index、temp、temporary、unique，且必须是建表或建索引
+            std::size_t type = 1;
+            if (type < tokens.size() && (tokens[type].is("temp") || tokens[type].is("temporary") || tokens[type].is("unique")))
+                ++type;
+            if (type >= tokens.size() || (!tokens[type].is("table") && !tokens[type].is("index")))
+                return "驱动只接受建表或建索引";
+        }
+        else if (!oneOf(command, {"insert", "update", "delete", "replace"}))
+        {
+            // 其他只支持insert、update、delete、replace，且必须是写入或建表命令
+            return "写入入口只接受受支持的写入或建表命令";
+        }
+
+        std::size_t depth = 0; // 维护括号深度
+        bool hasWhere = false; // 是否在外层出现过where语句
+        // 遍历token来做危险特征检查
+        for (std::size_t i = 0; i < tokens.size(); ++i)
+        {
+            const auto &token = tokens[i];
+            if (token.is("("))
+            {
+                // 左括号深度+1，检查是否为受限的函数名
+                ++depth;
+                if (i > 0 && oneOf(tokens[i - 1].text, {"sleep", "benchmark", "load_file", "load_extension", "readfile", "writefile", "exec", "eval", "get_lock"}))
+                    return "SQL 包含受限的函数";
+            }
+            else if (token.is(")"))
+            {
+                // 右括号深度-1，检查是否匹配
+                if (depth == 0)
+                    return "SQL 括号不匹配";
+                --depth;
+            }
+            else if (depth == 0 && token.is("where"))
+            {
+                // 子查询里的 WHERE 不算外层 WHERE
+                hasWhere = true;
+            }
+
+            // select操作中不能包含into outfile或into dumpfile，防止写入服务器文件
+            if (token.is("into") && (command == "select" || (i + 1 < tokens.size() && (tokens[i + 1].is("outfile") || tokens[i + 1].is("dumpfile")))))
+                return "SQL 包含受限的输出操作";
+            // create操作中不能包含directory、tablespace、connection，防止建表时指定受限的存储选项
+            if (command == "create" && depth == 0 && (token.is("directory") || token.is("tablespace") || token.is("connection")))
+                return "建表语句包含受限的存储选项";
+            // create操作中必须指定engine=innodb，防止建表时使用受限的存储引擎
+            if (command == "create" && depth == 0 && token.is("engine"))
+            {
+                auto value = i + 1;
+                if (value < tokens.size() && tokens[value].is("="))
+                    ++value;
+                if (value >= tokens.size() || tokens[value].text != "innodb")
+                    return "建表语句只接受 InnoDB 引擎选项";
+            }
+        }
+        if (depth != 0)
+            return "SQL 括号不匹配";
+        // 外层 UPDATE 或 DELETE 必须有 WHERE 条件，防止误操作9
+        if (oneOf(command, {"update", "delete"}) && !hasWhere)
+            return "更新或删除需要外层 WHERE 条件";
+        return {};
     }
 }

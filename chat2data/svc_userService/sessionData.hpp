@@ -20,7 +20,7 @@ namespace odb
     class transaction;
 }
 
-namespace chat2Data
+namespace chat2data
 {
     inline constexpr std::uint64_t kSessionLifetimeMs = 3ULL * 24 * 60 * 60 * 1000;
 

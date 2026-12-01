@@ -1,9 +1,11 @@
 #include "mysqlDatabase.hpp"
 
 #include "driverDetail.hpp"
+#include "utils.hpp"
 
 #include <mysql.h>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <limits>
@@ -536,6 +538,18 @@ namespace chat2data
         if (!clientReady())
             return failed<QueryResult>(driverDetail::UnexpectedResult, "MySQL 客户端初始化失败");
 
+        // 例如 SELECT name FROM student。先读取连接的实际字符集，保证检查和服务器看到相同的引用边界。
+        const std::string_view charset = mysql_character_set_name(_connection.get());
+        if (charset != "utf8mb4" && charset != "utf8mb3" && charset != "utf8" &&
+            charset != "ascii" && std::any_of(sql.begin(), sql.end(), [](unsigned char ch)
+                                              { return ch >= 128; }))
+            return failed<QueryResult>(driverDetail::SQLRejected, "当前字符集的非 ASCII 内容请用参数传入");
+
+        // 例如 DELETE FROM orders WHERE id = ?。检查 SQL 后再发送，参数里的文本直接绑定为数据。
+        const auto access = query ? SQLAccess::Read : SQLAccess::Write;
+        if (const auto error = SQLValidator::Check(sql, SQLDialect::MySQL, access); !error.empty())
+            return failed<QueryResult>(driverDetail::SQLRejected, std::string(error));
+
         // 例如 SELECT name FROM student WHERE id = ?，则返回预编译执行的结果，否则返回直接执行的结果
         if (!params.empty() || sql.find('?') != std::string_view::npos)
             return executePrepared(_connection.get(), sql, params, query);
@@ -615,7 +629,9 @@ namespace chat2data
 
     DriverStatus MySQLDatabase::beginTransaction()
     {
-        return {executeModify("START TRANSACTION").error};
+        // mysql_query 执行驱动固定的 START TRANSACTION，开启当前连接上的事务。
+        return mysqlOperation(_connection.get(), [](MYSQL *connection)
+                              { return mysql_query(connection, "START TRANSACTION") != 0; });
     }
 
     DriverStatus MySQLDatabase::commit()

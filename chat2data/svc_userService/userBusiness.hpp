@@ -8,7 +8,7 @@
 
 class SvcChannels;
 
-namespace chat2Data
+namespace chat2data
 {
     // 用户服务的默认等待通知 RPC 响应的时间，覆盖邮件任务预算
     inline constexpr int kDefaultNotifyRpcTimeoutMs = 30000;

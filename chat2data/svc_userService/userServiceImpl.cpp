@@ -14,12 +14,11 @@ namespace chat2data
 
     namespace
     {
-        using chat2Data::ErrorCode;
+        using chat2data::ErrorCode;
 
         // 这里使用模板方法模式封装 RPC 处理流程，避免重复的异常捕获和响应字段设置
         template <typename Request, typename Response, typename Operation>
-        void HandleUserRpc(const Request *request, Response *response, Closure *done,
-                           const char *method, Operation operation)
+        void HandleUserRpc(const Request *request, Response *response, Closure *done, const char *method, Operation operation)
         {
             // 正常返回和异常处理路径均通过 ClosureGuard 完成 RPC 响应。
             brpc::ClosureGuard guard(done);
@@ -33,7 +32,7 @@ namespace chat2data
                 {
                     code = operation();
                 }
-                catch (const chat2Data::Chat2DataException &error)
+                catch (const chat2data::Chat2DataException &error)
                 {
                     // 将已有业务错误转换为协议约定的错误码
                     code = error.Code();
@@ -50,7 +49,7 @@ namespace chat2data
             if (code != ErrorCode::SUCCESS)
             {
                 response->Clear();
-                response->set_error_msg(chat2Data::error2String(code));
+                response->set_error_msg(chat2data::error2String(code));
                 WRN("RPC {} 失败，请求 ID {}，错误码 {}", method, request->request_id(), static_cast<int>(code));
             }
             else
@@ -60,7 +59,7 @@ namespace chat2data
         }
     }
 
-    UserServiceImpl::UserServiceImpl(std::shared_ptr<chat2Data::UserBusiness> business)
+    UserServiceImpl::UserServiceImpl(std::shared_ptr<chat2data::UserBusiness> business)
         : _business(std::move(business))
     {
     }

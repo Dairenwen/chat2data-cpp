@@ -22,7 +22,7 @@ namespace chat2data
                 // 由系统原子地创建仅当前用户可读写的文件，供 FastDFS 写入
                 const int fd = mkstemps(_path.data(), 5); // 将扩展名前的 "XXXXXX" 替换为唯一字符序列，返回文件描述符
                 if (fd < 0)
-                    throw chat2Data::Chat2DataException(chat2Data::ErrorCode::EXCEL_PARSE_FAILED);
+                    throw chat2data::Chat2DataException(chat2data::ErrorCode::EXCEL_PARSE_FAILED);
                 close(fd);
             }
 
@@ -47,7 +47,7 @@ namespace chat2data
         void DownloadWorkbook(const ExcelParserBusiness::Download &download, const std::string &file_id, const TemporaryWorkbook &workbook)
         {
             if (!download(file_id, workbook.Path()))
-                throw chat2Data::Chat2DataException(chat2Data::ErrorCode::EXCEL_DOWNLOAD_FAILED);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::EXCEL_DOWNLOAD_FAILED);
         }
     }
 

@@ -13,7 +13,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace chat2Data
+namespace chat2data
 {
     namespace
     {
@@ -24,12 +24,12 @@ namespace chat2Data
         void CheckFileName(const std::string &filename, const std::string &extension)
         {
             const auto dot = filename.rfind('.');
-            if (dot == std::string::npos || dot == 0 || !Utils::IsValidUtf8Length(filename, 64) ||
+            if (dot == std::string::npos || dot == 0 || !chat2data::Utils::IsValidUtf8Length(filename, 64) ||
                 filename.find_first_of("/\\") != std::string::npos ||
                 std::any_of(filename.begin(), filename.end(), [](unsigned char ch)
                             { return ch < 0x20 || ch == 0x7f; }) ||
-                Utils::ToAsciiLower(std::string_view(filename).substr(dot + 1)) != extension)
-                throw Chat2DataException(ErrorCode::FILE_INVALID_INPUT);
+                chat2data::Utils::ToAsciiLower(std::string_view(filename).substr(dot + 1)) != extension)
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_INVALID_INPUT);
         }
 
         // 校验文件归属是否匹配指定用户、状态是否为就绪态、传入扩展名时同步校验扩展名一致，同时验证 FastDFS 存储 ID 存在且格式完整
@@ -37,28 +37,28 @@ namespace chat2Data
         {
             if (file.userId != user_id || file.status != kFileReady ||
                 (extension && file.fileExt != extension) ||
-                !file.fdfsFileId || !Utils::IsCompleteFastDfsId(*file.fdfsFileId))
-                throw Chat2DataException(ErrorCode::FILE_UNAVAILABLE);
+                !file.fdfsFileId || !chat2data::Utils::IsCompleteFastDfsId(*file.fdfsFileId))
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_UNAVAILABLE);
         }
 
         // 先校验当前文件必须处于上传中状态，再校验若当前文件已绑定 FastDFS 存储 ID，则上传文件的存储 ID 必须与之完全一致
         void CheckUploadingSource(const FileInfoEntity &current, const FileInfoEntity &upload)
         {
             if (current.status != kFileUploading)
-                throw Chat2DataException(ErrorCode::FILE_UNAVAILABLE);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_UNAVAILABLE);
             if (current.fdfsFileId && (!upload.fdfsFileId || *current.fdfsFileId != *upload.fdfsFileId))
-                throw Chat2DataException(ErrorCode::FILE_BUSY);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_BUSY);
         }
 
         // 自动生成安全唯一的文件 ID 与当前上传时间，组装并返回一个完整标准化的文件信息实体
         FileInfoEntity MakeFileRecord(const std::string &user_id, const std::string &filename, const char *extension, std::uint64_t size, const char *status)
         {
             FileInfoEntity file;
-            file.fileId = Utils::GenerateSecureId();
+            file.fileId = chat2data::Utils::GenerateSecureId();
             file.fileName = filename;
             file.fileExt = extension;
             file.fileSize = size;
-            file.uploadTime = Utils::NowMs();
+            file.uploadTime = chat2data::Utils::NowMs();
             file.userId = user_id;
             file.status = status;
             return file;
@@ -70,10 +70,10 @@ namespace chat2Data
     {
     }
 
-    std::string FileBusiness::UploadFileInfo(const std::string &user_id, const FileInfo &info)
+    std::string FileBusiness::UploadFileInfo(const std::string &user_id, const chat2Data::FileInfo &info)
     {
-        if (Utils::ToAsciiLower(info.file_ext()) != "xlsx" || info.file_size() <= 0 || info.file_size() > static_cast<std::int64_t>(kMaxFileSize))
-            throw Chat2DataException(ErrorCode::FILE_INVALID_INPUT);
+        if (chat2data::Utils::ToAsciiLower(info.file_ext()) != "xlsx" || info.file_size() <= 0 || info.file_size() > static_cast<std::int64_t>(kMaxFileSize))
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_INVALID_INPUT);
         CheckFileName(info.file_name(), "xlsx");
         // 第一步只登记业务 ID 和上传要求。原件 ID 留空，等第二步保存原件后填写。
         auto file = MakeFileRecord(user_id, info.file_name(), "xlsx", info.file_size(), kFilePending);
@@ -89,20 +89,20 @@ namespace chat2Data
         // 查找并锁定记录，调用方在事务内检查归属和状态
         auto file = _data.FindForUpdate(file_id);
         if (!file || file->userId != user_id || file->fileId != file_id)
-            throw Chat2DataException(ErrorCode::FILE_UNAVAILABLE);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_UNAVAILABLE);
         return file;
     }
 
     void FileBusiness::ReclaimExpired(const FileInfoEntity &file, odb::transaction &transaction)
     {
         // 待上传状态的 uploadTime 是最初登记时间，超过 24 小时未上传原件的记录会被清理，避免占用文件 ID 并阻塞后续上传
-        if (file.status == kFilePending && Utils::NowMs() >= file.uploadTime + kRegistrationLifetimeMs)
+        if (file.status == kFilePending && chat2data::Utils::NowMs() >= file.uploadTime + kRegistrationLifetimeMs)
         {
             // 先删除 MySQL 记录，再清理 Redis 缓存
             _data.Delete(file);
             ClearCache(file.fileId);
             transaction.commit();
-            throw Chat2DataException(ErrorCode::FILE_UPLOAD_EXPIRED);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_UPLOAD_EXPIRED);
         }
     }
 
@@ -117,17 +117,17 @@ namespace chat2Data
             auto transaction = operation.Begin();
             auto file = FindOwned(user_id, file_id);
             if (file->fileExt != "xlsx")
-                throw Chat2DataException(ErrorCode::FILE_UNAVAILABLE);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_UNAVAILABLE);
             // 文件状态必须是待上传或上传中，已就绪的记录不允许再次上传
             if (file->status == kFileReady)
-                throw Chat2DataException(ErrorCode::FILE_ALREADY_UPLOADED);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_ALREADY_UPLOADED);
             if (file->status != kFilePending && file->status != kFileUploading)
-                throw Chat2DataException(ErrorCode::FILE_UNAVAILABLE);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_UNAVAILABLE);
             // 待下一次上传时删除MySQL和redis的过期记录，采用的是懒回收策略
             ReclaimExpired(*file, transaction);
             // 附件与登记一致时才允许清理旧上传并开始新的尝试。
             if (content.empty() || file->fileSize != content.size())
-                throw Chat2DataException(ErrorCode::FILE_INVALID_INPUT);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_INVALID_INPUT);
             if (file->status == kFileUploading)
             {
                 // 仍然是上传中则可能是上次上传失败或超时，先清理旧资源再尝试新的上传
@@ -149,7 +149,7 @@ namespace chat2Data
     {
         CheckFileName(filename, "db");
         if (content.size() < 100 || content.size() > kMaxFileSize || std::string_view(content).substr(0, kSQLiteHeader.size()) != kSQLiteHeader)
-            throw Chat2DataException(ErrorCode::FILE_INVALID_INPUT);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_INVALID_INPUT);
 
         auto file = MakeFileRecord(user_id, filename, "db", content.size(), kFileUploading);
         // 先取得操作锁，再登记新文件，使锁获取失败发生在创建记录之前。
@@ -200,8 +200,8 @@ namespace chat2Data
     void FileBusiness::SaveOriginal(FileInfoEntity &file, const std::string &content, const FileOperation &operation)
     {
         auto remote_id = _storage.upload(content); // 上传原件到 FastDFS，返回完整的组名和远端路径组成的 FastDFS ID
-        if (!remote_id || remote_id->size() > 255 || !Utils::IsCompleteFastDfsId(*remote_id))
-            throw Chat2DataException(ErrorCode::FILE_STORAGE_FAILED);
+        if (!remote_id || remote_id->size() > 255 || !chat2data::Utils::IsCompleteFastDfsId(*remote_id))
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_STORAGE_FAILED);
 
         // 先保留内存中的原件 ID，数据库写入失败时仍可清理本次上传。
         file.fdfsFileId = std::move(*remote_id);
@@ -219,22 +219,22 @@ namespace chat2Data
         // 1.先解析工作簿，返回按工作簿顺序排列的工作表信息。
         const auto sheets = _downstream->ParseWorkbook(request_id, *file.fdfsFileId);
         if (sheets.empty())
-            throw Chat2DataException(ErrorCode::FILE_PARSE_FAILED);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_PARSE_FAILED);
         // 2.再将工作表数据导入数据库，返回按工作簿顺序排列的工作表映射。
         auto mappings = _downstream->ImportExcelData(file, sheets, import_started);
         if (mappings.size() != sheets.size())
-            throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
         // 3. 校验映射的工作表名与解析结果一致，且工作表名和表名均为有效 UTF-8 且长度不超过限制，表名不重复。
         std::unordered_set<std::string> tables;
         for (std::size_t i = 0; i < mappings.size(); ++i)
         {
             const auto &mapping = mappings[i];
             if (mapping.worksheet_name != sheets[i].name() || mapping.worksheet_name.empty() ||
-                !Utils::IsValidUtf8Length(mapping.worksheet_name, 32) ||
+                !chat2data::Utils::IsValidUtf8Length(mapping.worksheet_name, 32) ||
                 mapping.table_name.empty() ||
-                !Utils::IsValidUtf8Length(mapping.table_name, 64) ||
+                !chat2data::Utils::IsValidUtf8Length(mapping.table_name, 64) ||
                 !tables.insert(mapping.table_name).second)
-                throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
         }
         INF("Excel 导入完成，请求 ID {}，文件 ID {}，工作表数量 {}", request_id, file.fileId, mappings.size());
         return mappings;
@@ -246,11 +246,11 @@ namespace chat2Data
         const auto current = FindOwned(file.userId, file.fileId);
         CheckUploadingSource(*current, file);
         if (!current->fdfsFileId)
-            throw Chat2DataException(ErrorCode::FILE_STORAGE_FAILED);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_STORAGE_FAILED);
         // 映射和就绪状态由同一事务提交，查询只会看到完整的工作表映射。
         _data.SaveWorksheets(file.fileId, sheets); // db文件无需保存工作表映射
         current->status = kFileReady;
-        current->uploadTime = Utils::NowMs();
+        current->uploadTime = chat2data::Utils::NowMs();
         _data.Update(*current);
         transaction.commit();
     }
@@ -263,7 +263,7 @@ namespace chat2Data
         if (file.fdfsFileId && !_storage.remove(*file.fdfsFileId))
         {
             ERR("上传失败后的原件清理失败，文件 ID {}，FastDFS ID {}", file.fileId, *file.fdfsFileId);
-            throw Chat2DataException(ErrorCode::FILE_STORAGE_FAILED);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_STORAGE_FAILED);
         }
 
         // 下游表和原件清理完成后，若为xlsx文件则更新状态为待上传，供下一次上传尝试。若为db文件则直接删除记录。
@@ -340,7 +340,7 @@ namespace chat2Data
         std::string content;
         // FastDFS 原件的实际大小应与已就绪记录一致
         if (!_storage.download(*file.fdfsFileId, content) || content.size() != file.fileSize)
-            throw Chat2DataException(ErrorCode::FILE_STORAGE_FAILED);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_STORAGE_FAILED);
         return {std::move(file.fileName), std::move(content)};
     }
 
@@ -356,14 +356,14 @@ namespace chat2Data
         return GetExcelFile(user_id, file_id).second;
     }
 
-    PreviewExcelResult FileBusiness::PreviewExcel(const std::string &user_id, const std::string &file_id, const std::string &sheet_name, int page, int page_size)
+    chat2Data::PreviewExcelResult FileBusiness::PreviewExcel(const std::string &user_id, const std::string &file_id, const std::string &sheet_name, int page, int page_size)
     {
         if (page < 0 || page_size < 0 || page_size > 100)
-            throw Chat2DataException(ErrorCode::FILE_INVALID_INPUT);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_INVALID_INPUT);
         page = page == 0 || sheet_name.empty() ? 1 : page; // 默认为第一页；
         page_size = page_size == 0 ? 50 : page_size;       // 默认每页50行
         const auto [file, mappings] = GetExcelFile(user_id, file_id);
-        PreviewExcelResult result;
+        chat2Data::PreviewExcelResult result;
         result.set_file_id(file.fileId);
         result.set_file_name(file.fileName);
         result.set_file_size(file.fileSize);
@@ -380,20 +380,20 @@ namespace chat2Data
             auto sheet = _downstream->PreviewImportedWorksheet(file, mapping.table_name, page, page_size);
             const auto rows = sheet.total_rows();
             if (rows < 0)
-                throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
             const auto pages = std::max<std::int64_t>(1, rows / page_size + (rows % page_size != 0));
             if (page > pages)
-                throw Chat2DataException(ErrorCode::FILE_INVALID_INPUT);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_INVALID_INPUT);
 
             // 存储返回的分页数据与列顺序共同决定每行单元格的位置。
             const auto offset = static_cast<std::int64_t>(page - 1) * page_size;
             const auto expected_rows = std::min<std::int64_t>(rows - offset, page_size);
             if (sheet.data_size() != expected_rows || sheet.columns().empty())
-                throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
             for (const auto &row : sheet.data())
             {
                 if (row.cells_size() != sheet.columns_size())
-                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                    throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
             }
 
             sheet.set_name(mapping.worksheet_name);
@@ -403,11 +403,11 @@ namespace chat2Data
             sheet.set_col_count(sheet.columns_size());
             response_size += sheet.ByteSizeLong();
             if (response_size > brpc::FLAGS_max_body_size)
-                throw Chat2DataException(ErrorCode::FILE_PREVIEW_TOO_LARGE);
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_PREVIEW_TOO_LARGE);
             excel->add_sheets()->Swap(&sheet); // 追加工作表数据到预览结果
         }
         if (excel->sheets().empty())
-            throw Chat2DataException(ErrorCode::FILE_INVALID_INPUT);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_INVALID_INPUT);
         return result;
     }
 
@@ -440,7 +440,7 @@ namespace chat2Data
                 WRN("清理文件缓存失败，文件 ID {}，尝试次数 {}", file_id, attempt + 1);
             }
         }
-        throw Chat2DataException(ErrorCode::FILE_CACHE_FAILED);
+        throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_CACHE_FAILED);
     }
 
     void FileBusiness::DeleteFile(const std::string &user_id, const std::string &file_id)
@@ -452,7 +452,7 @@ namespace chat2Data
         ReclaimExpired(*file, transaction);
         // 如果还在上传中则拒绝删除，避免清理正在上传的原件
         if (file->status == kFileUploading)
-            throw Chat2DataException(ErrorCode::FILE_BUSY);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_BUSY);
         if (file->status != kFileDeleting)
         {
             CheckReady(*file, user_id);
@@ -478,11 +478,11 @@ namespace chat2Data
             _data.Update(*file);
             ClearCache(file_id);
             restore.commit();
-            throw Chat2DataException(ErrorCode::FILE_SQLITE_IN_USE);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_SQLITE_IN_USE);
         }
         // 删除 FastDFS 原件
         if (!_storage.remove(*file->fdfsFileId))
-            throw Chat2DataException(ErrorCode::FILE_STORAGE_FAILED);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_STORAGE_FAILED);
 
         // 3. DEL → 开启事务并 DELETE 文件记录 → 等待 500 毫秒 → 再次 DEL → 提交
         ClearCache(file_id);

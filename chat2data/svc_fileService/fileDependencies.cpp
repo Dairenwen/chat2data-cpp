@@ -10,7 +10,7 @@
 #include <cerrno>
 #include <utility>
 
-namespace chat2Data
+namespace chat2data
 {
     namespace
     {
@@ -19,7 +19,7 @@ namespace chat2Data
         // 删除原件时先定位 Storage 节点，定位失败或原件不存在都算成功。原件删除失败时记录日志并返回 false
         bool RemoveOriginal(const std::string &fdfs_id)
         {
-            if (!Utils::IsCompleteFastDfsId(fdfs_id))
+            if (!chat2data::Utils::IsCompleteFastDfsId(fdfs_id))
                 return false;
             // Tracker 的定位接口分别接收组名和远端路径，删除接口接收完整 ID。
             const auto slash = fdfs_id.find('/');
@@ -56,55 +56,55 @@ namespace chat2Data
             {
             }
 
-            std::vector<WorksheetData> ParseWorkbook(const std::string &request_id, const std::string &fdfs_id) override
+            std::vector<chat2Data::WorksheetData> ParseWorkbook(const std::string &request_id, const std::string &fdfs_id) override
             {
                 const auto channel = _channels->getNode(_excel_service);
                 if (!channel)
-                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                    throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
 
                 // 第一步取原工作表名及顺序。每次 RPC 先判断传输结果，再检查业务错误码。
-                ExcelParserService_Stub stub(channel.get());
-                GetWorksheetsRequest list;
+                chat2Data::ExcelParserService_Stub stub(channel.get());
+                chat2Data::GetWorksheetsRequest list;
                 list.set_request_id(request_id);
                 list.set_fdfs_file_id(fdfs_id);
-                GetWorksheetsResponse names;
+                chat2Data::GetWorksheetsResponse names;
                 brpc::Controller list_controller;
                 stub.GetWorksheets(&list_controller, &list, &names, nullptr);
                 CheckParserResponse(list_controller, names.error_code(), request_id);
                 if (names.worksheets().empty())
-                    throw Chat2DataException(ErrorCode::FILE_PARSE_FAILED);
+                    throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_PARSE_FAILED);
 
                 // 第二步使用第一次 RPC 返回的名单，解析每个工作表的内容。
-                ParseExcelRequest parse;
+                chat2Data::ParseExcelRequest parse;
                 parse.set_request_id(request_id);
                 parse.set_fdfs_file_id(fdfs_id);
                 parse.mutable_worksheets()->Swap(names.mutable_worksheets());
-                ParseExcelResponse data;
+                chat2Data::ParseExcelResponse data;
                 brpc::Controller parse_controller;
                 stub.ParseExcel(&parse_controller, &parse, &data, nullptr);
                 CheckParserResponse(parse_controller, data.error_code(), request_id);
                 if (data.worksheets_size() != parse.worksheets_size())
-                    throw Chat2DataException(ErrorCode::FILE_PARSE_FAILED);
+                    throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_PARSE_FAILED);
 
                 // 第三步按解析顺序返回工作表数据，原名与第一次 RPC 返回的名单一致。
-                std::vector<WorksheetData> sheets;
+                std::vector<chat2Data::WorksheetData> sheets;
                 sheets.reserve(data.worksheets_size());
                 for (int i = 0; i < data.worksheets_size(); ++i)
                 {
                     if (data.worksheets(i).name() != parse.worksheets(i))
-                        throw Chat2DataException(ErrorCode::FILE_PARSE_FAILED);
+                        throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_PARSE_FAILED);
                     sheets.emplace_back().Swap(data.mutable_worksheets(i));
                 }
                 return sheets;
             }
 
             // 存储和 AI 的生产适配当前统一返回依赖错误，调用参数和业务约定见 FileDownstream
-            std::vector<WorksheetMapping> ImportExcelData(const FileInfoEntity &, const std::vector<WorksheetData> &, bool &) override { throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED); }
-            void DropTableExcel(const FileInfoEntity &) override { throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED); }
-            FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &, const std::string &, int, int) override { throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED); }
-            bool HasSQLiteFileConnections(const FileInfoEntity &) override { throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED); }
-            void UpdateSessionFile(const FileInfoEntity &, const std::string &) override { throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED); }
-            void DeleteFileChatSessions(const FileInfoEntity &) override { throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED); }
+            std::vector<WorksheetMapping> ImportExcelData(const FileInfoEntity &, const std::vector<chat2Data::WorksheetData> &, bool &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
+            void DropTableExcel(const FileInfoEntity &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
+            chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &, const std::string &, int, int) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
+            bool HasSQLiteFileConnections(const FileInfoEntity &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
+            void UpdateSessionFile(const FileInfoEntity &, const std::string &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
+            void DeleteFileChatSessions(const FileInfoEntity &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
 
         private:
             static void CheckParserResponse(const brpc::Controller &controller, int error_code, const std::string &request_id)
@@ -112,12 +112,12 @@ namespace chat2Data
                 if (controller.Failed())
                 {
                     WRN("调用 Excel 解析服务失败，请求 ID {}，RPC 错误码 {}", request_id, controller.ErrorCode());
-                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                    throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
                 }
                 if (error_code != 0)
                 {
                     WRN("Excel 解析失败，请求 ID {}，下游错误码 {}", request_id, error_code);
-                    throw Chat2DataException(ErrorCode::FILE_PARSE_FAILED);
+                    throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_PARSE_FAILED);
                 }
             }
 

@@ -31,8 +31,8 @@ namespace
 
 int main(int argc, char **argv)
 {
-    using chat2Data::Chat2DataException;
-    using chat2Data::ErrorCode;
+    using chat2data::Chat2DataException;
+    using chat2data::ErrorCode;
 
     gflags::ParseCommandLineFlags(&argc, &argv, true);
     auto startup_error = ErrorCode::EXCEL_SERVER_START_FAILED;
@@ -73,6 +73,6 @@ int main(int argc, char **argv)
     {
         // 底层启动异常归入项目启动错误码。
     }
-    ERR("Excel 解析服务错误码 {}，{}", static_cast<int>(startup_error), chat2Data::error2String(startup_error));
+    ERR("Excel 解析服务错误码 {}，{}", static_cast<int>(startup_error), chat2data::error2String(startup_error));
     return 1;
 }

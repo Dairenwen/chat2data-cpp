@@ -39,17 +39,17 @@ namespace odb
   // SessionEntity
   //
   template <>
-  struct class_traits< ::chat2Data::SessionEntity >
+  struct class_traits< ::chat2data::SessionEntity >
   {
     static const class_kind kind = class_object;
   };
 
   template <>
-  class access::object_traits< ::chat2Data::SessionEntity >
+  class access::object_traits< ::chat2data::SessionEntity >
   {
     public:
-    typedef ::chat2Data::SessionEntity object_type;
-    typedef ::chat2Data::SessionEntity* pointer_type;
+    typedef ::chat2data::SessionEntity object_type;
+    typedef ::chat2data::SessionEntity* pointer_type;
     typedef odb::pointer_traits<pointer_type> pointer_traits;
 
     static const bool polymorphic = false;
@@ -92,7 +92,7 @@ namespace odb
   // SessionEntity
   //
   template <typename A>
-  struct query_columns< ::chat2Data::SessionEntity, id_mysql, A >
+  struct query_columns< ::chat2data::SessionEntity, id_mysql, A >
   {
     // id
     //
@@ -144,34 +144,34 @@ namespace odb
   };
 
   template <typename A>
-  const typename query_columns< ::chat2Data::SessionEntity, id_mysql, A >::id_type_
-  query_columns< ::chat2Data::SessionEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::SessionEntity, id_mysql, A >::id_type_
+  query_columns< ::chat2data::SessionEntity, id_mysql, A >::
   id (A::table_name, "`id`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::SessionEntity, id_mysql, A >::sessionId_type_
-  query_columns< ::chat2Data::SessionEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::SessionEntity, id_mysql, A >::sessionId_type_
+  query_columns< ::chat2data::SessionEntity, id_mysql, A >::
   sessionId (A::table_name, "`sessionId`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::SessionEntity, id_mysql, A >::userId_type_
-  query_columns< ::chat2Data::SessionEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::SessionEntity, id_mysql, A >::userId_type_
+  query_columns< ::chat2data::SessionEntity, id_mysql, A >::
   userId (A::table_name, "`userId`", 0);
 
   template <typename A>
-  const typename query_columns< ::chat2Data::SessionEntity, id_mysql, A >::expiresAt_type_
-  query_columns< ::chat2Data::SessionEntity, id_mysql, A >::
+  const typename query_columns< ::chat2data::SessionEntity, id_mysql, A >::expiresAt_type_
+  query_columns< ::chat2data::SessionEntity, id_mysql, A >::
   expiresAt (A::table_name, "`expiresAt`", 0);
 
   template <typename A>
-  struct pointer_query_columns< ::chat2Data::SessionEntity, id_mysql, A >:
-    query_columns< ::chat2Data::SessionEntity, id_mysql, A >
+  struct pointer_query_columns< ::chat2data::SessionEntity, id_mysql, A >:
+    query_columns< ::chat2data::SessionEntity, id_mysql, A >
   {
   };
 
   template <>
-  class access::object_traits_impl< ::chat2Data::SessionEntity, id_mysql >:
-    public access::object_traits< ::chat2Data::SessionEntity >
+  class access::object_traits_impl< ::chat2data::SessionEntity, id_mysql >:
+    public access::object_traits< ::chat2data::SessionEntity >
   {
     public:
     struct id_image_type
@@ -307,8 +307,8 @@ namespace odb
   };
 
   template <>
-  class access::object_traits_impl< ::chat2Data::SessionEntity, id_common >:
-    public access::object_traits_impl< ::chat2Data::SessionEntity, id_mysql >
+  class access::object_traits_impl< ::chat2data::SessionEntity, id_common >:
+    public access::object_traits_impl< ::chat2data::SessionEntity, id_mysql >
   {
   };
 

@@ -9,7 +9,7 @@
 
 class SvcChannels;
 
-namespace chat2Data
+namespace chat2data
 {
     // FastDFS 原件操作由服务进程提供，测试可以注入同样的上传、下载和删除接口。
     struct FileStorage
@@ -32,12 +32,12 @@ namespace chat2Data
          * @param fdfs_id Excel 原件的完整 FastDFS 文件 ID。
          * @note 先用 GetWorksheets 取得名称，再按该顺序调用 ParseExcel。
          */
-        virtual std::vector<WorksheetData> ParseWorkbook(const std::string &request_id, const std::string &fdfs_id) = 0;
+        virtual std::vector<chat2Data::WorksheetData> ParseWorkbook(const std::string &request_id, const std::string &fdfs_id) = 0;
 
         // 存储接口约定按工作簿顺序入库，并逐项返回工作表原名与实际表名。
         // 实际接入写 RPC 时关闭 brpc 自动重试，由文件业务处理失败后的资源清理。
         // 发出导入请求前设置 import_started，超时后调用方据此保留清理上下文。
-        virtual std::vector<WorksheetMapping> ImportExcelData(const FileInfoEntity &file, const std::vector<WorksheetData> &sheets, bool &import_started) = 0;
+        virtual std::vector<WorksheetMapping> ImportExcelData(const FileInfoEntity &file, const std::vector<chat2Data::WorksheetData> &sheets, bool &import_started) = 0;
 
         // 成功表示旧导入已结束且其物理表已清理，表已不存在也算成功。旧导入仍在执行时报告 FILE_BUSY，调用方保留资源定位信息。
         virtual void DropTableExcel(const FileInfoEntity &file) = 0;
@@ -46,7 +46,7 @@ namespace chat2Data
          * @brief 通过实际表名读取指定数据页。
          * @return 按导入顺序排列的列名、数据和总行数，总行数只统计数据行。
          */
-        virtual FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &file, const std::string &table_name, int page, int page_size) = 0;
+        virtual chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &file, const std::string &table_name, int page, int page_size) = 0;
 
         /**
          * @brief 检查所有存储节点上正在建立或已经建立的 SQLite 连接。

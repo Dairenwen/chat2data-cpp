@@ -7,7 +7,7 @@
 #include <thread>
 #include <utility>
 
-namespace chat2Data
+namespace chat2data
 {
     SessionManager::SessionManager(std::shared_ptr<SessionData> sessions)
         : _sessions(std::move(sessions))
@@ -17,9 +17,9 @@ namespace chat2Data
     std::string SessionManager::Create(const std::string &userId)
     {
         SessionEntity session;
-        session.sessionId = Utils::GenerateSecureId(); // 调用 Utils::GenerateSecureId() 生成一个安全的会话 ID
+        session.sessionId = chat2data::Utils::GenerateSecureId(); // 调用 chat2data::Utils::GenerateSecureId() 生成一个安全的会话 ID
         session.userId = userId;
-        session.expiresAt = Utils::NowMs() + kSessionLifetimeMs;
+        session.expiresAt = chat2data::Utils::NowMs() + kSessionLifetimeMs;
         _sessions->Save(session);
         try
         {

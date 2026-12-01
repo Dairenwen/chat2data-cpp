@@ -3,7 +3,7 @@
 #include <exception>
 #include <string>
 
-namespace chat2Data
+namespace chat2data
 {
     enum class ErrorCode
     {

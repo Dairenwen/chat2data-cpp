@@ -12,7 +12,7 @@
 #include <memory>
 #include <utility>
 
-namespace chat2Data
+namespace chat2data
 {
     namespace
     {
@@ -48,7 +48,7 @@ namespace chat2Data
                 return false;
 
             // 先锁定用户，再读取会话，避免并发登录和退出写回较早的计算结果。
-            const auto active = (odb::query<SessionEntity>::userId == userId && odb::query<SessionEntity>::expiresAt > Utils::NowMs()) + " LIMIT 1";
+            const auto active = (odb::query<SessionEntity>::userId == userId && odb::query<SessionEntity>::expiresAt > chat2data::Utils::NowMs()) + " LIMIT 1";
             const std::unique_ptr<SessionEntity> session(database.query_one<SessionEntity>(active)); // 查询用户ID的所有有效会话
             const int status = session ? 1 : 0;
             // 只有在状态发生变化时才更新数据库
@@ -154,20 +154,20 @@ namespace chat2Data
         value["passwordHash"] = user.passwordHash;
         value["email"] = user.email;
         value["status"] = user.status;
-        Utils::WriteCache(*_redis, UserKey(user.userId), value, kUserTtlMs);
+        chat2data::Utils::WriteCache(*_redis, UserKey(user.userId), value, kUserTtlMs);
     }
 
     // 读取并检查缓存字段，避免把格式错误或不同用户的数据当作有效缓存。
     std::optional<CachedUser> UserData::FindCache(const std::string &userId)
     {
-        const auto text = Utils::ReadCache(*_redis, UserKey(userId));
+        const auto text = chat2data::Utils::ReadCache(*_redis, UserKey(userId));
         if (!text)
             return std::nullopt;
-        const auto value = Utils::ParseCacheJson(*text);
+        const auto value = chat2data::Utils::ParseCacheJson(*text);
         if (!value["userId"].isString() || value["userId"].asString() != userId ||
             !value["nickname"].isString() || !value["passwordHash"].isString() ||
             !value["email"].isString() || !value["status"].isInt())
-            throw Chat2DataException(ErrorCode::USER_CACHE_INVALID);
+            throw chat2data::Chat2DataException(chat2data::ErrorCode::USER_CACHE_INVALID);
         return CachedUser{value["userId"].asString(), value["nickname"].asString(), value["passwordHash"].asString(), value["email"].asString(), value["status"].asInt()};
     }
 

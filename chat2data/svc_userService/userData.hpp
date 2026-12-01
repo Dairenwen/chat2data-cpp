@@ -18,7 +18,7 @@ namespace odb
     class transaction;
 }
 
-namespace chat2Data
+namespace chat2data
 {
     // 用户缓存只保存业务字段，不包含数据库自增主键。
     struct CachedUser

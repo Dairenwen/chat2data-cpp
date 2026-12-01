@@ -10,7 +10,7 @@ namespace odb
   //
 
   inline
-  void access::view_traits< ::chat2Data::FileOperationLock >::
+  void access::view_traits< ::chat2data::FileOperationLock >::
   callback (database& db, view_type& x, callback_event e)
   {
     ODB_POTENTIALLY_UNUSED (db);

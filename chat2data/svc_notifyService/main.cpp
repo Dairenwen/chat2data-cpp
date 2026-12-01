@@ -37,8 +37,8 @@ namespace
 
 int main(int argc, char **argv)
 {
-    using chat2Data::Chat2DataException;
-    using chat2Data::ErrorCode;
+    using chat2data::Chat2DataException;
+    using chat2data::ErrorCode;
 
     gflags::ParseCommandLineFlags(&argc, &argv, true);
     auto startup_error = ErrorCode::NOTIFY_SERVER_START_FAILED;
@@ -89,6 +89,6 @@ int main(int argc, char **argv)
     {
         // 底层异常统一使用启动失败错误码，日志只输出已定义的错误描述。
     }
-    ERR("通知服务错误码 {}，{}", static_cast<int>(startup_error), chat2Data::error2String(startup_error));
+    ERR("通知服务错误码 {}，{}", static_cast<int>(startup_error), chat2data::error2String(startup_error));
     return 1;
 }

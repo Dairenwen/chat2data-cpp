@@ -64,7 +64,7 @@ namespace chat2data
         /**
          * @brief 校验启动配置和 etcd 连通性，启动 RPC 监听后注册节点。
          * @return 已监听并完成 etcd 注册的通知服务。
-         * @throws chat2Data::Chat2DataException 配置、模板检查、etcd 探测、监听或注册失败。
+         * @throws chat2data::Chat2DataException 配置、模板检查、etcd 探测、监听或注册失败。
          */
         std::unique_ptr<NotifyServer> Build() const;
 
