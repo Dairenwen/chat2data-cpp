@@ -338,6 +338,23 @@ message DeleteUserAllConnResponse {
   string error_msg  = 3;  // 错误描述，成功时为空。
 }
 
+// 文件子服务在校验归属并标记删除中后，按业务文件 ID 查询占用。
+message IsSQLiteFileInUseRequest {
+  string request_id = 1; // 请求 ID。
+  string file_id    = 2; // SQLite 业务文件 ID。
+}
+
+message IsSQLiteFileInUseResult {
+  bool in_use = 1; // 包含正在建立、已经建立和正在清理的连接。
+}
+
+message IsSQLiteFileInUseResponse {
+  string                  request_id = 1; // 对应的请求 ID。
+  int32                   error_code = 2; // 业务错误码，0 表示查询成功。
+  string                  error_msg  = 3; // 错误描述，成功时为空。
+  IsSQLiteFileInUseResult result     = 4; // 查询成功时返回占用状态。
+}
+
 service DatabaseService {
   // 建立 MySQL 连接或打开上传的 SQLite 副本。
   rpc ConnectDatabase(ConnectDatabaseRequest) returns (ConnectDatabaseResponse);
@@ -361,4 +378,6 @@ service DatabaseService {
   rpc DropTableExcel(DropTableExcelRequest) returns (DropTableExcelResponse);
   // 清理指定用户的普通数据库连接。
   rpc DeleteUserAllConn(DeleteUserAllConnRequest) returns (DeleteUserAllConnResponse);
+  // 查询本节点的 SQLite 文件占用，供文件子服务删除原件前调用。
+  rpc IsSQLiteFileInUse(IsSQLiteFileInUseRequest) returns (IsSQLiteFileInUseResponse);
 }

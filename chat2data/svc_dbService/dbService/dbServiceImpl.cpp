@@ -455,6 +455,16 @@ namespace chat2data
                 _business.Connections().DeleteUser(request->user_id()); });
     }
 
+    void DBServiceImpl::IsSQLiteFileInUse(google::protobuf::RpcController *, const chat2Data::IsSQLiteFileInUseRequest *request,
+                                          chat2Data::IsSQLiteFileInUseResponse *response, google::protobuf::Closure *done)
+    {
+        Reply("IsSQLiteFileInUse", *request, *response, done, _business.ResponseLimit(), {}, request->file_id(), [&]
+              {
+                CheckId(request->file_id(), 32);
+                // 直接读取连接管理器的占用状态，覆盖建连、就绪和清理三个阶段
+                response->mutable_result()->set_in_use(_business.Connections().IsSQLiteInUse(request->file_id())); });
+    }
+
     DBFileDependencies MakeDBFileDependencies(std::shared_ptr<odb::database> metadata, std::shared_ptr<SvcChannels> channels, std::string file_service, int timeout_ms)
     {
         // 文件元数据读取和清表共享固定的 ODB 库，原件定位通过已发现的 FileService。

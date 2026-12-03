@@ -54,8 +54,8 @@ namespace chat2data
         virtual chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &file, const std::string &table_name, int page, int page_size) = 0;
 
         /**
-         * @brief 检查所有存储节点上正在建立或已经建立的 SQLite 连接。
-         * @note 该内部方法的跨服务对接方案待确认，当前生产适配返回 FILE_DEPENDENCY_FAILED。
+         * @brief 查询 SQLite 文件是否有正在建立、已建立或正在清理的连接。
+         * @note 通过 IsSQLiteFileInUse 查询当前单个数据库服务节点，查询失败时报告 FILE_DEPENDENCY_FAILED。
          */
         virtual bool HasSQLiteFileConnections(const FileInfoEntity &file) = 0;
 
@@ -71,6 +71,6 @@ namespace chat2data
     };
 
     FileStorage MakeFastDfsStorage();
-    // 解析服务使用真实 RPC，尚未落地的存储和 AI 接口报告依赖错误
-    std::unique_ptr<FileDownstream> MakeFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service);
+    // 通过已发现的节点调用 Excel 解析和 SQLite 占用查询 RPC。
+    std::unique_ptr<FileDownstream> MakeFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service, std::string db_service);
 }

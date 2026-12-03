@@ -96,6 +96,12 @@ namespace chat2data
         void DeleteUserAllConn(google::protobuf::RpcController *controller, const chat2Data::DeleteUserAllConnRequest *request,
                                chat2Data::DeleteUserAllConnResponse *response, google::protobuf::Closure *done) override;
 
+        /**
+         * @brief 按业务文件 ID 查询 SQLite 是否仍有连接占用，供文件子服务删除前调用。
+         */
+        void IsSQLiteFileInUse(google::protobuf::RpcController *controller, const chat2Data::IsSQLiteFileInUseRequest *request,
+                               chat2Data::IsSQLiteFileInUseResponse *response, google::protobuf::Closure *done) override;
+
     private:
         DBBusiness &_business;
     };

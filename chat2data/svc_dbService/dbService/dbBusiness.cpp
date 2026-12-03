@@ -99,7 +99,7 @@ namespace chat2data
         DBResourceKey Key(const std::string &table) const
         {
             if (!excel)
-                return {{}, {}, {}, {}, table};
+                return {{}, {}, {}, {}, connection->type == DBType::SQLITE ? Utils::ToAsciiLower(table) : table};
             return {context.user, context.file, batch->source, context.chat, table};
         }
 
@@ -322,9 +322,10 @@ namespace chat2data
 
     DBBusiness::Target DBBusiness::ReadTarget(Access &access, const std::string &table, bool original)
     {
-        // 若original为false，则优先使用已有副本。若original为true，则只使用原表，副本不可用
+        // 若original为false，则优先使用已有副本。若original为true，则只使用原表
         const auto hidden = access.RowColumn(table);
-        const auto found = access.connection->backups.find(access.Key(table));
+        const auto key = access.Key(table);
+        const auto found = access.connection->backups.find(key);
         if (!original && found != access.connection->backups.end())
         {
             if (!found->second.usable)
@@ -332,17 +333,22 @@ namespace chat2data
             // 若已有副本，则直接返回副本的驱动、表名和结构，隐藏内部行序列列
             return {*found->second.database, found->second.table, found->second.schema, hidden};
         }
+        auto actual = table;
         if (!access.excel)
         {
-            // 若是普通连接，则直接返回原表的驱动、表名和结构
             const auto names = ListTables(*access.connection);
-            if (std::find(names.begin(), names.end(), table) == names.end())
+            const auto sqlite = access.connection->type == DBType::SQLITE;
+            const auto match = std::find_if(names.begin(), names.end(), [&](const auto &name)
+                                            { return (sqlite ? Utils::ToAsciiLower(name) : name) == key.table; });
+            if (match == names.end())
                 throw Chat2DataException(ErrorCode::DB_FILE_UNAVAILABLE);
+            // SQLite 按不区分 ASCII 大小写的规则匹配，创建副本时使用目录中的表名
+            actual = *match;
         }
         auto &database = *access.connection->database;
-        auto schema = database.getTableStruct(table);
+        auto schema = database.getTableStruct(actual);
         DBDeadline::Check(schema, ErrorCode::DB_QUERY_FAILED);
-        return {database, table, std::move(schema.value), hidden};
+        return {database, std::move(actual), std::move(schema.value), hidden};
     }
 
     DBPage DBBusiness::GetTableData(const DBContext &context, const std::string &table, bool original, std::uint32_t page, std::uint32_t size)
@@ -436,7 +442,7 @@ namespace chat2data
             if (new_copy)
             {
                 // 先解析和授权，再复制原表。副本创建失败时由独占的物理连接回收
-                auto backup = access.connection->CreateBackup(table, target.schema);
+                auto backup = access.connection->CreateBackup(target.actual, target.schema);
                 rewritten = statement.Bind(*backup.database, visible, backup.table, _limits.query_rows, params.size());
                 found = copies.emplace(key, std::move(backup)).first;
             }
@@ -453,6 +459,9 @@ namespace chat2data
                 throw Chat2DataException(ErrorCode::DB_RESULT_LIMIT);
             timer.Check();
             DBDeadline::Check(database.commit(), ErrorCode::DB_SQL_FAILED);
+            // 首次操作未影响任何行时，释放本次副本，后续仍可直接读取原表。
+            if (new_copy && result.affectedRows == 0)
+                copies.erase(found);
             return {false, std::move(result)};
         }
         catch (...)
@@ -478,7 +487,7 @@ namespace chat2data
         {
             const auto &key = copy.first;
             if (key == access.Key(key.table))
-                tables.push_back(key.table);
+                tables.push_back(copy.second.schema.name);
         }
         return tables;
     }

@@ -21,7 +21,7 @@
 
 ## 2. RPC 接口
 
-数据库服务严格使用 [接口设计第 2.6 节](../../docs/接口设计.md#26-存储子服务)列出的 11 个 RPC，名称和签名以 [dbService.proto](../../proto/dbService.proto) 为准。协议服务为 `chat2Data.DatabaseService`，使用 `proto3` 和 `cc_generic_services = true`。导入请求直接引用现有 `WorksheetData`。定义结果消息时，先核对协议包中已有的列、行和文件消息名称。见 [数据库 RPC 设计](../../docs/数据库子服务.md#23-内部-rpc)和 [Excel 解析协议](../../proto/excelParseService.proto)。
+数据库服务严格使用 [接口设计第 2.6 节](../../docs/接口设计.md#26-存储子服务)列出的 12 个 RPC，名称和签名以 [dbService.proto](../../proto/dbService.proto) 为准。协议服务为 `chat2Data.DatabaseService`，使用 `proto3` 和 `cc_generic_services = true`。导入请求直接引用现有 `WorksheetData`。定义结果消息时，先核对协议包中已有的列、行和文件消息名称。见 [数据库 RPC 设计](../../docs/数据库子服务.md#23-内部-rpc)和 [Excel 解析协议](../../proto/excelParseService.proto)。
 
 | RPC                    | 调用方及用途                            | 主要请求和结果                                                                                      |
 | ---------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -35,6 +35,7 @@
 | `ExecuteSQL`         | AI 执行 SQL                             | 接收连接和 SQL。查询返回列、类型及行，修改返回影响行数及执行状态                                    |
 | `ImportExcelData`    | 文件服务导入工作表                      | 接收 `file_id`、`fdfs_file_id` 和按工作簿排序的整组工作表，按原顺序返回原名、实际表名和导入行数 |
 | `DropTableExcel`     | 文件服务清理工作表                      | 按文件和原件批次清理对应的动态表及备份                                                              |
+| `IsSQLiteFileInUse` | 文件服务删除 SQLite 原件前查询 | 接收业务 `file_id`，返回当前单个节点的连接占用状态 |
 | `DeleteUserAllConn`  | 用户资源回收调用方批量关闭连接          | 按可信的用户 ID 回收该用户的普通连接。默认 Excel 连接随服务生命周期管理                             |
 
 - 请求携带 `request_id`。面向用户资源的操作携带已鉴权的 `user_id` 和相应的 `session_id`。Excel 聊天操作还携带 `file_id` 和 `chat_session_id`。
@@ -46,7 +47,7 @@
 
 1. `DBConnMgr` 使用驱动工厂创建连接，成功后生成连接 ID，记录所属用户、登录会话、节点和最近活动时间。每次访问都先核对连接归属。同一连接的操作依次进行，连接列表的锁用于保护记录。
 2. MySQL 校验地址、端口、库名和账号，再把配置交给驱动。密码只用于连接，展示信息和日志使用资源标识。
-3. SQLite 先登记文件占用，再调用文件服务的 `GetSQLiteFile`。文件服务核对归属、就绪状态和文件类型，返回原件的 FastDFS ID。数据库子服务将原件下载到连接专用目录，按 `readonly` 打开该副本。连接占用由 `DBConnMgr` 管理。**文件级占用检查的跨服务对接方式列为待确定项，现在暂时只实现数据库子服务。**
+3. SQLite 先登记文件占用，再调用文件服务的 `GetSQLiteFile`。文件服务核对归属、就绪状态和文件类型，返回原件的 FastDFS ID。数据库子服务将原件下载到连接专用目录，按 `readonly` 打开该副本。连接占用由 `DBConnMgr` 管理。文件子服务提交删除中状态后调用内部 `IsSQLiteFileInUse`，根据连接管理器的结果决定是否清理原件。查询失败时保留原件和删除中状态。
 4. 主动断开、空闲到期、建连失败和服务退出走同一套清理流程。先标记关闭并等在途操作结束。清理备份并关闭驱动后，再移除 SQLite 副本和关联日志文件。全部清理完成后释放占用。清理失败时记录剩余资源，供后续重试。
 
 - 服务启动时建立内部 `excel_default` MySQL 连接。普通连接可按空闲一小时回收，每五分钟检查一次。首阶段运行一个 `dbService` 实例，连接和 SQLite 副本都留在所属进程。多节点接入以按连接路由、完整的占用检查和用户连接回收为前提。

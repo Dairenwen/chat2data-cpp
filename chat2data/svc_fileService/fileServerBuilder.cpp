@@ -83,7 +83,7 @@ namespace chat2data
         auto server = std::unique_ptr<FileServer>(new FileServer(_config.fdfs));
         server->_service = std::make_unique<chat2data::FileServiceImpl>(chat2data::FileBusiness(chat2data::FileData(std::move(database), std::move(redis)),
                                                                                                 chat2data::MakeFastDfsStorage(),
-                                                                                                chat2data::MakeFileDownstream(channels, _config.excel_service)));
+                                                                                                chat2data::MakeFileDownstream(channels, _config.excel_service, _config.db_service)));
         server->_listener = std::make_unique<brpc::Server>();
         brpc::ServerOptions options;
         options.has_builtin_services = false;

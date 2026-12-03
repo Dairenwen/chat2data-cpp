@@ -87,13 +87,13 @@ namespace chat2data
                 std::unique_ptr<sqlite3, decltype(&sqlite3_close)> fixture(raw, sqlite3_close);
                 ASSERT_EQ(SQLITE_OK, opened);
                 ASSERT_EQ(SQLITE_OK, sqlite3_exec(raw,
-                    "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, extra BLOB);"
-                    "CREATE UNIQUE INDEX unique_extra ON items(extra) WHERE extra IS NOT NULL;"
-                    "INSERT INTO items VALUES(1,'one',x'00FF'),(2,'two',NULL),(3,'three',x'');"
-                    "INSERT INTO items(id,name) VALUES(20,'erased'); DELETE FROM items WHERE id=20;"
-                    "CREATE TABLE empty(value TEXT); CREATE TABLE private_data(value TEXT);"
-                    "INSERT INTO private_data VALUES(CAST(x'FF41' AS TEXT))",
-                    nullptr, nullptr, nullptr));
+                                                  "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, extra BLOB);"
+                                                  "CREATE UNIQUE INDEX unique_extra ON items(extra) WHERE extra IS NOT NULL;"
+                                                  "INSERT INTO items VALUES(1,'one',x'00FF'),(2,'two',NULL),(3,'three',x'');"
+                                                  "INSERT INTO items(id,name) VALUES(20,'erased'); DELETE FROM items WHERE id=20;"
+                                                  "CREATE TABLE empty(value TEXT); CREATE TABLE private_data(value TEXT);"
+                                                  "INSERT INTO private_data VALUES(CAST(x'FF41' AS TEXT))",
+                                                  nullptr, nullptr, nullptr));
                 fixture.reset();
                 std::ifstream input(path, std::ios::binary);
                 bytes.assign(std::istreambuf_iterator<char>(input), {});
@@ -120,11 +120,10 @@ namespace chat2data
                 limits.query_rows = 2;
                 limits.write_rows = 2;
                 business = std::make_unique<DBBusiness>([this](const DBConfig &config) -> std::unique_ptr<IDatabase>
-                {
+                                                        {
                     if (config.getType() == DBType::MYSQL)
                         return std::make_unique<StubExcelDriver>();
-                    return factory.createDatabase(config);
-                }, files, directory / "state", "test-node", MySQLConfig{}, 100, limits);
+                    return factory.createDatabase(config); }, files, directory / "state", "test-node", MySQLConfig{}, 100, limits);
                 business->Recover();
             }
 
@@ -147,8 +146,10 @@ namespace chat2data
             // 原件定位期间已经登记占用。断开等待持锁请求完成才删除本地副本。
             std::promise<void> reached, resume;
             auto release = resume.get_future();
-            locate = [&] { reached.set_value(); release.wait(); };
-            auto opening = std::async(std::launch::async, [&] { return Connect(); });
+            locate = [&]
+            { reached.set_value(); release.wait(); };
+            auto opening = std::async(std::launch::async, [&]
+                                      { return Connect(); });
             reached.get_future().wait();
             EXPECT_TRUE(business->Connections().IsSQLiteInUse(identity.file));
             resume.set_value();
@@ -158,9 +159,7 @@ namespace chat2data
                 auto lease = business->Connections().Acquire(context.connection, context.user);
                 const auto local = lease->directory;
                 closing = std::async(std::launch::async, [&]
-                {
-                    business->Connections().Disconnect(context.connection, context.user);
-                });
+                                     { business->Connections().Disconnect(context.connection, context.user); });
                 EXPECT_EQ(std::future_status::timeout, closing.wait_for(std::chrono::milliseconds(30)));
                 EXPECT_TRUE(std::filesystem::exists(local));
                 EXPECT_TRUE(business->Connections().IsSQLiteInUse(identity.file));
@@ -171,7 +170,8 @@ namespace chat2data
 
             locate = {};
             bytes.clear();
-            EXPECT_EQ(ErrorCode::DB_SQLITE_DOWNLOAD_FAILED, ErrorFrom([&] { Connect(); }));
+            EXPECT_EQ(ErrorCode::DB_SQLITE_DOWNLOAD_FAILED, ErrorFrom([&]
+                                                                      { Connect(); }));
             EXPECT_FALSE(business->Connections().IsSQLiteInUse(identity.file));
         }
 
@@ -181,37 +181,28 @@ namespace chat2data
             const auto other = Connect(true);
             auto unauthorized = context;
             unauthorized.user = "other";
-            EXPECT_EQ(ErrorCode::DB_CONNECTION_UNAVAILABLE, ErrorFrom([&] { business->ListTables(unauthorized); }));
+            EXPECT_EQ(ErrorCode::DB_CONNECTION_UNAVAILABLE, ErrorFrom([&]
+                                                                      { business->ListTables(unauthorized); }));
             EXPECT_EQ(ErrorCode::DB_READONLY, ErrorFrom([&]
-            {
-                business->ExecuteSQL(other, "UPDATE items SET name='closed' WHERE id=1", {});
-            }));
+                                                        { business->ExecuteSQL(other, "UPDATE items SET name='closed' WHERE id=1", {}); }));
             EXPECT_EQ(ErrorCode::DB_RESULT_LIMIT, ErrorFrom([&]
-            {
-                business->ExecuteSQL(context, "SELECT name FROM items", {});
-            }));
+                                                            { business->ExecuteSQL(context, "SELECT name FROM items", {}); }));
             EXPECT_EQ(ErrorCode::DB_RESULT_LIMIT, ErrorFrom([&]
-            {
-                business->ExecuteSQL(context, "UPDATE items SET name=name WHERE id>0", {});
-            }));
+                                                            { business->ExecuteSQL(context, "UPDATE items SET name=name WHERE id>0", {}); }));
             EXPECT_TRUE(business->GetConnTempTables(context).empty());
 
             EXPECT_EQ(1U, business->ExecuteSQL(context, "UPDATE items SET name=? WHERE id=1", {std::string("changed")})
                               .result.affectedRows);
             EXPECT_EQ(ErrorCode::DB_SQL_FAILED, ErrorFrom([&]
-            {
-                business->ExecuteSQL(context, "UPDATE items SET name='two' WHERE id=1", {});
-            }));
+                                                          { business->ExecuteSQL(context, "UPDATE items SET name='two' WHERE id=1", {}); }));
             business->ExecuteSQL(context, "UPDATE items SET extra=? WHERE id=1", {std::string("unique value")});
             EXPECT_EQ(ErrorCode::DB_SQL_FAILED, ErrorFrom([&]
-            {
-                business->ExecuteSQL(context, "UPDATE items SET extra=? WHERE id=2", {std::string("unique value")});
-            }));
+                                                          { business->ExecuteSQL(context, "UPDATE items SET extra=? WHERE id=2", {std::string("unique value")}); }));
             EXPECT_EQ(1U, business->ExecuteSQL(context, "INSERT INTO items (name) VALUES (?)", {std::string("new")})
                               .result.affectedRows);
             const auto selected = business->ExecuteSQL(context,
-                "SELECT x.id, x.name AS item_name FROM items AS x WHERE x.id=? OR x.id=? ORDER BY x.id;",
-                {std::int64_t{1}, std::int64_t{21}});
+                                                       "SELECT x.id, x.name AS item_name FROM items AS x WHERE x.id=? OR x.id=? ORDER BY x.id;",
+                                                       {std::int64_t{1}, std::int64_t{21}});
             ASSERT_EQ(2U, selected.result.rows.size());
             EXPECT_EQ("changed", std::get<std::string>(selected.result.rows[0][1]));
             EXPECT_EQ("new", std::get<std::string>(selected.result.rows[1][1]));
@@ -219,21 +210,33 @@ namespace chat2data
             EXPECT_EQ("one", std::get<std::string>(business->GetTableData(other, "items", false, 1, 1).result.rows[0][1]));
             // 工作副本改写表名及其限定词，字符串字面值里的同名文本保持原样。
             const auto literal = business->ExecuteSQL(context,
-                "SELECT '中文 items; 原文', items.name FROM /* items */ items WHERE items.id=1; -- items", {});
+                                                      "SELECT '中文 items; 原文', items.name FROM /* items */ items WHERE items.id=1; -- items", {});
             ASSERT_EQ(1U, literal.result.rows.size());
             EXPECT_EQ("中文 items; 原文", std::get<std::string>(literal.result.rows[0][0]));
             EXPECT_EQ("changed", std::get<std::string>(literal.result.rows[0][1]));
             EXPECT_EQ(std::vector<std::string>{"items"}, business->GetConnTempTables(context));
             EXPECT_EQ(ErrorCode::DB_SQL_REJECTED, ErrorFrom([&]
-            {
-                business->ExecuteSQL(context, "SELECT name FROM items WHERE id IN (SELECT value FROM private_data)", {});
-            }));
+                                                            { business->ExecuteSQL(context, "SELECT name FROM items WHERE id IN (SELECT value FROM private_data)", {}); }));
             EXPECT_EQ(ErrorCode::DB_SQL_REJECTED, ErrorFrom([&]
-            {
-                business->ExecuteSQL(context, "SELECT missing FROM items", {});
-            }));
+                                                            { business->ExecuteSQL(context, "SELECT missing FROM items", {}); }));
             business->Connections().DeleteUser(context.user);
             EXPECT_FALSE(business->Connections().IsSQLiteInUse(identity.file));
+        }
+
+        TEST_F(DBSQLite, TableNamesUseSQLiteCaseRules)
+        {
+            const auto context = Connect();
+
+            // 查询和修改可以使用不同大小写，仍然访问同一张表和同一个副本。
+            EXPECT_EQ("items", business->GetTableStruct(context, "ITEMS", true).name);
+            EXPECT_EQ(1U, business->ExecuteSQL(context, "UPDATE ITEMS SET name=? WHERE id=1", {std::string("renamed")}).result.affectedRows);
+            const auto sample = business->GetSampleData(context, "Items", false, 1);
+            ASSERT_EQ(1U, sample.rows.size());
+            EXPECT_EQ("renamed", std::get<std::string>(sample.rows.front()[1]));
+            const auto page = business->GetTableData(context, "ITEMS", true, 1, 1);
+            ASSERT_EQ(1U, page.result.rows.size());
+            EXPECT_EQ("one", std::get<std::string>(page.result.rows.front()[1]));
+            EXPECT_EQ(std::vector<std::string>{"items"}, business->GetConnTempTables(context));
         }
 
         TEST_F(DBSQLite, RpcPreviewAndResultErrors)
@@ -321,7 +324,7 @@ namespace chat2data
             std::shared_ptr<odb::database> Open(const std::string &schema)
             {
                 return std::make_shared<odb::mysql::database>(config.username, config.password, schema, config.host,
-                                                               config.port, nullptr, config.charset);
+                                                              config.port, nullptr, config.charset);
             }
 
             void SetUp() override
@@ -358,9 +361,7 @@ namespace chat2data
             void Start()
             {
                 business = std::make_unique<DBBusiness>([this](const DBConfig &incoming)
-                {
-                    return factory.createDatabase(incoming);
-                }, files, directory / "state", "test-node", config, 100, DBLimits{});
+                                                        { return factory.createDatabase(incoming); }, files, directory / "state", "test-node", config, 100, DBLimits{});
                 business->Recover();
             }
 
@@ -434,6 +435,52 @@ namespace chat2data
             bool created = false;
         };
 
+        TEST_F(DBMySQL, OrdinaryConnectionReadsAndWritesItsOwnCopy)
+        {
+            Execute(*metadata, "CREATE TABLE orders (id INT AUTO_INCREMENT PRIMARY KEY,"
+                               " sku VARCHAR(32) NOT NULL UNIQUE, quantity INT NOT NULL) ENGINE=InnoDB");
+            Execute(*metadata, "INSERT INTO orders (sku, quantity) VALUES ('A', 4), ('B', 8)");
+            DBContext first = context;
+            first.file.clear();
+            first.chat.clear();
+            first.connection = business->ConnectMySQL(first, config);
+            auto second = first;
+            second.connection = business->ConnectMySQL(second, config);
+
+            EXPECT_EQ(std::vector<std::string>{"orders"}, business->ListTables(first));
+            EXPECT_EQ(std::vector<std::string>{"id"}, business->GetTableStruct(first, "orders", true).primaryKey);
+            const auto first_page = business->GetTableData(first, "orders", true, 2, 1);
+            ASSERT_EQ(1U, first_page.result.rows.size());
+            EXPECT_EQ("B", std::get<std::string>(first_page.result.rows.front()[1]));
+
+            // 业务筛选没有匹配行时，页面不应提示存在修改。
+            EXPECT_EQ(0U, business->ExecuteSQL(first, "DELETE FROM orders WHERE sku=?", {std::string("C")})
+                              .result.affectedRows);
+            EXPECT_TRUE(business->GetConnTempTables(first).empty());
+
+            EXPECT_EQ(1U, business->ExecuteSQL(first, "INSERT INTO orders (sku, quantity) VALUES (?, ?)",
+                                               {std::string("C"), std::int64_t{12}})
+                              .result.affectedRows);
+            EXPECT_EQ(2U, business->ExecuteSQL(first, "REPLACE INTO orders (id, sku, quantity) VALUES (1, 'A', 6)", {})
+                              .result.affectedRows);
+            EXPECT_EQ(1U, business->ExecuteSQL(first, "DELETE FROM orders WHERE sku='B'", {}).result.affectedRows);
+            EXPECT_EQ(std::vector<std::string>{"orders"}, business->GetConnTempTables(first));
+
+            const auto modified = business->GetSampleData(first, "orders", false, 2);
+            ASSERT_EQ(2U, modified.rows.size());
+            EXPECT_EQ(6, std::get<std::int64_t>(modified.rows.front()[2]));
+            EXPECT_EQ("C", std::get<std::string>(modified.rows.back()[1]));
+            const auto original = business->GetSampleData(second, "orders", false, 2);
+            ASSERT_EQ(2U, original.rows.size());
+            EXPECT_EQ(4, std::get<std::int64_t>(original.rows.front()[2]));
+            EXPECT_EQ("B", std::get<std::string>(original.rows.back()[1]));
+
+            business->Connections().Disconnect(first.connection, first.user);
+            EXPECT_EQ(ErrorCode::DB_CONNECTION_UNAVAILABLE, ErrorFrom([&]
+                                                                      { business->ListTables(first); }));
+            EXPECT_EQ(std::vector<std::string>{"orders"}, business->ListTables(second));
+        }
+
         TEST_F(DBMySQL, ImportPreviewChatIsolationAndDrop)
         {
             SaveFile("uploading");
@@ -444,6 +491,9 @@ namespace chat2data
             EXPECT_EQ(0U, imported[1].rows);
             EXPECT_EQ(imported[0].table, business->ImportExcel(context, kSource, sheets)[0].table);
             SaveFile("ready", imported);
+            // 正常重启后，已就绪的工作簿仍可预览和继续分析。
+            business.reset();
+            Start();
             const auto &table = imported[0].table;
             DBPage data;
             ASSERT_NO_THROW(data = business->GetTableData(context, table, true, 1, 3));
@@ -457,12 +507,10 @@ namespace chat2data
             EXPECT_EQ(0U, business->GetTableData(context, imported[1].table, true, 1, 1).count);
             const auto quoted = "`" + table + "`";
             EXPECT_EQ(ErrorCode::DB_SQL_REJECTED, ErrorFrom([&]
-            {
-                business->ExecuteSQL(context, "SELECT `_c2d_row_2` FROM " + quoted, {});
-            }));
+                                                            { business->ExecuteSQL(context, "SELECT `_c2d_row_2` FROM " + quoted, {}); }));
             DBExecution execution;
             ASSERT_NO_THROW(execution = business->ExecuteSQL(context, "UPDATE " + quoted + " SET id=? WHERE id=?",
-                                                              {std::string("changed"), std::string("001")}));
+                                                             {std::string("changed"), std::string("001")}));
             EXPECT_EQ(1U, execution.result.affectedRows);
             auto chat2 = context;
             chat2.chat = "chat2";
@@ -473,7 +521,8 @@ namespace chat2data
             SaveFile("deleting");
             business->DropExcel(context, kSource);
             business->DropExcel(context, kSource);
-            EXPECT_EQ(ErrorCode::DB_IMPORT_SEALED, ErrorFrom([&] { business->ImportExcel(context, kSource, sheets); }));
+            EXPECT_EQ(ErrorCode::DB_IMPORT_SEALED, ErrorFrom([&]
+                                                             { business->ImportExcel(context, kSource, sheets); }));
             auto database = factory.createDatabase(config);
             ASSERT_TRUE(database->connect());
             const auto tables = database->listTables();
@@ -496,9 +545,11 @@ namespace chat2data
             business.reset();
             Start();
             const auto workbook = Workbook();
-            auto running = std::async(std::launch::async, [&] { return business->ImportExcel(context, kSource, workbook); });
+            auto running = std::async(std::launch::async, [&]
+                                      { return business->ImportExcel(context, kSource, workbook); });
             entered.get_future().wait();
-            EXPECT_EQ(ErrorCode::DB_IMPORT_BUSY, ErrorFrom([&] { business->DropExcel(context, kSource); }));
+            EXPECT_EQ(ErrorCode::DB_IMPORT_BUSY, ErrorFrom([&]
+                                                           { business->DropExcel(context, kSource); }));
             finish.set_value();
             EXPECT_EQ(2U, running.get().size());
 
@@ -511,7 +562,8 @@ namespace chat2data
             file.status = "pending";
             metadata->update(file);
             transaction.commit();
-            EXPECT_EQ(ErrorCode::DB_IMPORT_SEALED, ErrorFrom([&] { business->ImportExcel(context, kSource, workbook); }));
+            EXPECT_EQ(ErrorCode::DB_IMPORT_SEALED, ErrorFrom([&]
+                                                             { business->ImportExcel(context, kSource, workbook); }));
         }
 
         TEST_F(DBMySQL, FailedBatchCompensationRetainsCleanupProgress)
@@ -534,7 +586,8 @@ namespace chat2data
             // 第二张表的物理列名被 MySQL 拒绝。首张表已建成，必须按清单补偿。
             auto workbook = Workbook();
             workbook.Mutable(1)->mutable_columns(0)->set_name("bad ");
-            EXPECT_EQ(ErrorCode::DB_CLEANUP_FAILED, ErrorFrom([&] { business->ImportExcel(context, kSource, workbook); }));
+            EXPECT_EQ(ErrorCode::DB_CLEANUP_FAILED, ErrorFrom([&]
+                                                              { business->ImportExcel(context, kSource, workbook); }));
             EXPECT_TRUE(failed);
             business->RetryExcelCleanup();
             business->DropExcel(context, kSource);
@@ -552,8 +605,7 @@ namespace chat2data
             const auto table = std::string(DBManifest::kTablePrefix) + Utils::GenerateSecureId() + "_1";
             {
                 DBManifest manifest(directory / "state");
-                manifest.Add({context.file, kSource, context.user, ExcelBatch::State::Creating,
-                              {{"first", table, "_c2d_row", 0, false}}});
+                manifest.Add({context.file, kSource, context.user, ExcelBatch::State::Creating, {{"first", table, "_c2d_row", 0, false}}});
             }
             Execute(*metadata, "CREATE TABLE `" + table + "` (id BIGINT)");
             Start();
@@ -562,7 +614,8 @@ namespace chat2data
             const auto tables = driver->listTables();
             ASSERT_TRUE(tables);
             EXPECT_EQ(tables.value.end(), std::find(tables.value.begin(), tables.value.end(), table));
-            EXPECT_EQ(ErrorCode::DB_IMPORT_SEALED, ErrorFrom([&] { business->ImportExcel(context, kSource, Workbook()); }));
+            EXPECT_EQ(ErrorCode::DB_IMPORT_SEALED, ErrorFrom([&]
+                                                             { business->ImportExcel(context, kSource, Workbook()); }));
         }
     }
 }

@@ -247,6 +247,7 @@ namespace chat2data
     {
         const auto key = Utils::ToAsciiLower(file);
         const std::lock_guard lock(_mutex);
+        // 查找是否有连接的 file 字段与指定文件 ID 匹配，覆盖建连、就绪和清理三个阶段
         return !key.empty() && std::any_of(_connections.begin(), _connections.end(),
                                            [&](const auto &entry)
                                            { return entry.second->file == key; });

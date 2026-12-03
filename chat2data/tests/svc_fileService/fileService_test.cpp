@@ -3,6 +3,8 @@
 #include "BreezeFDFS.hpp"
 #include "BreezeODB.hpp"
 #include "BreezeRedis.hpp"
+#include "databaseFactory.hpp"
+#include "dbServiceImpl.hpp"
 #include "errorHandler.hpp"
 #include "excelParserServiceImpl.hpp"
 #include "fileServiceImpl.hpp"
@@ -23,6 +25,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <sqlite3.h>
 #include <thread>
 
 DECLARE_string(mysql_host);
@@ -255,7 +258,7 @@ namespace
         auto channels = std::make_shared<SvcChannels>();
         channels->setWatch("excelService");
         channels->addNode("excelService", "127.0.0.1:" + std::to_string(server.listen_address().port));
-        auto downstream = MakeFileDownstream(channels, "excelService");
+        auto downstream = MakeFileDownstream(channels, "excelService", "dbService");
         ExpectError(ErrorCode::FILE_DEPENDENCY_FAILED, [&]
         {
             downstream->ParseWorkbook("wrong-list", "group1/M00/test.xlsx");
@@ -563,6 +566,91 @@ namespace
         EXPECT_TRUE(originals.empty());
     }
 
+    // 通过真实的文件服务和数据库服务 RPC 串起 SQLite 建连、占用检查及删除。
+    TEST_F(FileServiceTest, DeletesSQLiteAfterDatabaseServiceReleasesConnection)
+    {
+        struct TestDirectory
+        {
+            std::filesystem::path path;
+            ~TestDirectory() { std::filesystem::remove_all(path); }
+        } directory{std::filesystem::temp_directory_path() / ("file-db-rpc-" + Utils::GenerateSecureId())};
+        std::filesystem::create_directory(directory.path);
+        const auto source = directory.path / "sales.db";
+        sqlite3 *raw = nullptr;
+        const int opened = sqlite3_open(source.c_str(), &raw);
+        std::unique_ptr<sqlite3, decltype(&sqlite3_close)> sqlite(raw, sqlite3_close);
+        ASSERT_EQ(opened, SQLITE_OK);
+        ASSERT_EQ(sqlite3_exec(raw, "CREATE TABLE sales (amount INTEGER); INSERT INTO sales VALUES (10);",
+                              nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite.reset();
+        std::ifstream input(source, std::ios::binary);
+        ASSERT_TRUE(input);
+        const std::string bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+
+        const auto channels = std::make_shared<SvcChannels>();
+        channels->setWatch("fileService");
+        channels->setWatch("dbService");
+        const auto storage = MakeStorage();
+        FileServiceImpl file_service(FileBusiness(FileData(database, redis), storage,
+                                                  MakeFileDownstream(channels, "excelService", "dbService")));
+        brpc::Server file_server;
+        ASSERT_EQ(file_server.AddService(&file_service, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
+        ASSERT_EQ(file_server.Start(0, nullptr), 0);
+        channels->addNode("fileService", "127.0.0.1:" + std::to_string(file_server.listen_address().port));
+
+        chat2Data::UploadSQLiteFileRequest upload;
+        SetIdentity(upload);
+        upload.set_filename("sales.db");
+        brpc::Controller upload_controller;
+        upload_controller.request_attachment().append(bytes);
+        chat2Data::UploadSQLiteFileResponse uploaded;
+        file_service.UploadSQLiteFile(&upload_controller, &upload, &uploaded, nullptr);
+        ASSERT_EQ(uploaded.error_code(), 0) << uploaded.error_msg();
+        const auto &id = uploaded.result().file_id();
+        file_ids.push_back(id);
+
+        MySQLConfig config;
+        config.host = FLAGS_mysql_host;
+        config.port = FLAGS_mysql_port;
+        config.username = FLAGS_mysql_user;
+        config.password = FLAGS_mysql_password;
+        config.database = schema;
+        auto files = MakeDBFileDependencies(database, channels, "fileService", 1000);
+        files.download = storage.download;
+        DatabaseFactory factory;
+        DBBusiness db([&factory](const DBConfig &config) { return factory.createDatabase(config); },
+                      std::move(files), directory.path / "state", "test-node", config, 100, DBLimits{});
+        const DBContext context{"sqlite-connect", "file-test-session", kOwner, {}, id, {}};
+        const auto connection = db.ConnectSQLite(context, true);
+
+        chat2Data::DeleteFileRequest deletion;
+        SetIdentity(deletion);
+        deletion.set_file_id(id);
+        chat2Data::DeleteFileResponse deleted;
+        // 数据库服务不可达时，保留原件和删除中状态供重试。
+        file_service.DeleteFile(nullptr, &deletion, &deleted, nullptr);
+        EXPECT_EQ(deleted.error_code(), static_cast<int>(ErrorCode::FILE_DEPENDENCY_FAILED));
+        EXPECT_EQ(ReadRecord(id)->status, kFileDeleting);
+        EXPECT_EQ(originals.size(), 1U);
+
+        DBServiceImpl db_service(db);
+        brpc::Server db_server;
+        ASSERT_EQ(db_server.AddService(&db_service, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
+        ASSERT_EQ(db_server.Start(0, nullptr), 0);
+        channels->addNode("dbService", "127.0.0.1:" + std::to_string(db_server.listen_address().port));
+
+        // 恢复查询后，已连接的文件暂缓删除。断开后重试应清理原件和记录。
+        file_service.DeleteFile(nullptr, &deletion, &deleted, nullptr);
+        EXPECT_EQ(deleted.error_code(), static_cast<int>(ErrorCode::FILE_SQLITE_IN_USE));
+        EXPECT_EQ(ReadRecord(id)->status, kFileReady);
+        EXPECT_EQ(originals.size(), 1U);
+        db.Connections().Disconnect(connection, kOwner);
+        file_service.DeleteFile(nullptr, &deletion, &deleted, nullptr);
+        EXPECT_EQ(deleted.error_code(), 0) << deleted.error_msg();
+        EXPECT_FALSE(ReadRecord(id));
+        EXPECT_TRUE(originals.empty());
+    }
+
     // 下游清理失败后只保留可重试的删除中记录，查询缓存应已失效。
     TEST_F(FileServiceTest, DeleteRetriesAfterDownstreamCleanupFailure)
     {
@@ -738,7 +826,7 @@ namespace
         channels->setWatch("excelService");
         channels->addNode("excelService", "127.0.0.1:" + std::to_string(server.listen_address().port));
 
-        auto dependency = std::make_unique<DownstreamStub>(MakeFileDownstream(channels, "excelService"));
+        auto dependency = std::make_unique<DownstreamStub>(MakeFileDownstream(channels, "excelService", "dbService"));
         auto *services = dependency.get();
         FileBusiness file_service(FileData(database, redis), storage, std::move(dependency));
         auto info = WorkbookInfo("原始工作簿.xlsx");

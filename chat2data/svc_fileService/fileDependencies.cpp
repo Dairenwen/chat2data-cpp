@@ -3,6 +3,7 @@
 #include "BreezeFDFS.hpp"
 #include "BreezeLog.hpp"
 #include "BreezeRPC.hpp"
+#include "dbService.pb.h"
 #include "errorHandler.hpp"
 #include "utils.hpp"
 
@@ -47,12 +48,12 @@ namespace chat2data
             return false;
         }
 
-        // 文件服务的内部适配器，目前通过两个已定义的解析 RPC 读取工作簿，其余依赖保留占位实现。
+        // 文件服务的内部适配器，负责调用 Excel 解析和 SQLite 占用查询
         class RpcFileDownstream final : public FileDownstream
         {
         public:
-            RpcFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service)
-                : _channels(std::move(channels)), _excel_service(std::move(excel_service))
+            RpcFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service, std::string db_service)
+                : _channels(std::move(channels)), _excel_service(std::move(excel_service)), _db_service(std::move(db_service))
             {
             }
 
@@ -98,11 +99,32 @@ namespace chat2data
                 return sheets;
             }
 
-            // 存储和 AI 的生产适配当前统一返回依赖错误，调用参数和业务约定见 FileDownstream
+            bool HasSQLiteFileConnections(const FileInfoEntity &file) override
+            {
+                const auto channel = _channels->getNode(_db_service);
+                if (!channel)
+                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+
+                // 文件已标记为删除中。收到成功响应后，再根据占用状态决定是否删除原件。
+                chat2Data::IsSQLiteFileInUseRequest request;
+                request.set_request_id(Utils::GenerateUUID());
+                request.set_file_id(file.fileId);
+                chat2Data::IsSQLiteFileInUseResponse response;
+                brpc::Controller controller;
+                // 这里调用数据库子服务新增rpc接口查询 SQLite 文件是否有正在建立、已建立或正在清理的连接
+                chat2Data::DatabaseService_Stub(channel.get()).IsSQLiteFileInUse(&controller, &request, &response, nullptr);
+                if (controller.Failed() || response.request_id() != request.request_id() || response.error_code() != 0 || !response.has_result())
+                {
+                    WRN("查询 SQLite 文件占用失败，请求 ID {}，文件 ID {}，RPC 错误码 {}，下游错误码 {}", request.request_id(), file.fileId, controller.ErrorCode(), response.error_code());
+                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                }
+                return response.result().in_use();
+            }
+
+            // Excel 入库、预览、清表及 AI 依赖保留占位实现。
             std::vector<WorksheetMapping> ImportExcelData(const FileInfoEntity &, const std::vector<chat2Data::WorksheetData> &, bool &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
             void DropTableExcel(const FileInfoEntity &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
             chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &, const std::string &, int, int) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
-            bool HasSQLiteFileConnections(const FileInfoEntity &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
             void UpdateSessionFile(const FileInfoEntity &, const std::string &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
             void DeleteFileChatSessions(const FileInfoEntity &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
 
@@ -129,6 +151,7 @@ namespace chat2data
 
             std::shared_ptr<SvcChannels> _channels;
             std::string _excel_service;
+            std::string _db_service;
         };
     }
 
@@ -138,8 +161,8 @@ namespace chat2data
         return {FDFSClient::upload_from_buff, FDFSClient::download_to_buff, RemoveOriginal};
     }
 
-    std::unique_ptr<FileDownstream> MakeFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service)
+    std::unique_ptr<FileDownstream> MakeFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service, std::string db_service)
     {
-        return std::make_unique<RpcFileDownstream>(std::move(channels), std::move(excel_service));
+        return std::make_unique<RpcFileDownstream>(std::move(channels), std::move(excel_service), std::move(db_service));
     }
 }
