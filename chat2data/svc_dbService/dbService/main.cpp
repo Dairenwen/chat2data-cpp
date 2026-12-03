@@ -79,6 +79,7 @@ int main(int argc, char **argv)
         INF("数据库 RPC 服务已启动，服务名 {}，监听端口 {}", FLAGS_db_service, FLAGS_db_port);
         while (!exit_requested)
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        INF("收到退出信号，正在停止 RPC 服务 {}", FLAGS_db_service);
         return 0;
     }
     catch (const Chat2DataException &error)
