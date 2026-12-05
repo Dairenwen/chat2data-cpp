@@ -124,7 +124,7 @@ namespace chat2data
         RunFileRpc(*request, *response, done, "UploadFile", &request->file_id(),
                    [&](const std::string &file_id)
                    {
-                       _business.UploadFile(request->request_id(), request->user_id(), file_id, ReadAttachment(*controller));
+                       _business.UploadFile({request->request_id(), request->session_id(), request->user_id()}, file_id, ReadAttachment(*controller));
                        response->mutable_result()->set_file_id(file_id);
                    });
     }
@@ -151,7 +151,7 @@ namespace chat2data
         RunFileRpc(*request, *response, done, "DeleteFile", &request->file_id(),
                    [&](const std::string &file_id)
                    {
-                       _business.DeleteFile(request->user_id(), file_id);
+                       _business.DeleteFile({request->request_id(), request->session_id(), request->user_id()}, file_id);
                    });
     }
 
@@ -161,8 +161,7 @@ namespace chat2data
         RunFileRpc(*request, *response, done, "PreviewExcel", &request->file_id(),
                    [&](const std::string &file_id)
                    {
-                       auto result = _business.PreviewExcel(request->user_id(), file_id, request->sheet_name(),
-                                                            request->page_number(), request->page_size());
+                       auto result = _business.PreviewExcel({request->request_id(), request->session_id(), request->user_id()}, file_id, request->sheet_name(), request->page_number(), request->page_size());
                        response->mutable_result()->Swap(&result);
                        if (response->ByteSizeLong() > brpc::FLAGS_max_body_size)
                            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_PREVIEW_TOO_LARGE);

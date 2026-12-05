@@ -106,7 +106,7 @@ namespace chat2data
         }
     }
 
-    void FileBusiness::UploadFile(const std::string &request_id, const std::string &user_id, const std::string &file_id, const std::string &content)
+    void FileBusiness::UploadFile(const FileRequestContext &context, const std::string &file_id, const std::string &content)
     {
         // 文件操作锁跨事务持有，覆盖本次上传以及可能发生的旧资源清理。
         auto operation = _data.LockOperation(file_id);
@@ -115,7 +115,7 @@ namespace chat2data
         {
             // 先 SELECT ... FOR UPDATE，再检查归属、类型、状态和登记时限。
             auto transaction = operation.Begin();
-            auto file = FindOwned(user_id, file_id);
+            auto file = FindOwned(context.user_id, file_id);
             if (file->fileExt != "xlsx")
                 throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_UNAVAILABLE);
             // 文件状态必须是待上传或上传中，已就绪的记录不允许再次上传
@@ -133,14 +133,14 @@ namespace chat2data
                 // 仍然是上传中则可能是上次上传失败或超时，先清理旧资源再尝试新的上传
                 transaction.commit();
                 // 这里将fastdfsid看作可能发起过导入，先给存储子服务确认
-                CleanFailedUpload(*file, operation, static_cast<bool>(file->fdfsFileId));
+                CleanFailedUpload(context, *file, operation, static_cast<bool>(file->fdfsFileId));
                 continue;
             }
             // 当前行锁覆盖校验和状态写入，完成提交后再访问 FastDFS。
             file->status = kFileUploading;
             _data.Update(*file);
             transaction.commit();
-            ProcessUpload(request_id, *file, content, operation);
+            ProcessUpload(context, *file, content, operation);
             return;
         }
     }
@@ -164,7 +164,7 @@ namespace chat2data
         return file.fileId;
     }
 
-    void FileBusiness::ProcessUpload(const std::string &request_id, FileInfoEntity &file, const std::string &content, const FileOperation &operation)
+    void FileBusiness::ProcessUpload(const FileRequestContext &context, FileInfoEntity &file, const std::string &content, const FileOperation &operation)
     {
         bool import_started = false; // 在发起导入请求前设置为true
         bool completion_started = false;
@@ -174,7 +174,7 @@ namespace chat2data
             SaveOriginal(file, content, operation);
 
             // 如果为xlsx文件则解析工作簿并导入数据，否则直接完成上传。
-            const auto sheets = file.fileExt == "xlsx" ? ImportExcel(request_id, file, import_started) : std::vector<WorksheetMapping>{};
+            const auto sheets = file.fileExt == "xlsx" ? ImportExcel(context, file, import_started) : std::vector<WorksheetMapping>{};
             completion_started = true;
             CompleteUpload(file, sheets, operation);
         }
@@ -190,7 +190,7 @@ namespace chat2data
                 CheckUploadingSource(*current, file);
                 transaction.commit();
             }
-            CleanFailedUpload(file, operation, import_started);
+            CleanFailedUpload(context, file, operation, import_started);
             throw;
         }
         // 文件上传成功后清理缓存
@@ -214,14 +214,14 @@ namespace chat2data
         transaction.commit();
     }
 
-    std::vector<WorksheetMapping> FileBusiness::ImportExcel(const std::string &request_id, const FileInfoEntity &file, bool &import_started)
+    std::vector<WorksheetMapping> FileBusiness::ImportExcel(const FileRequestContext &context, const FileInfoEntity &file, bool &import_started)
     {
         // 1.先解析工作簿，返回按工作簿顺序排列的工作表信息。
-        const auto sheets = _downstream->ParseWorkbook(request_id, *file.fdfsFileId);
+        const auto sheets = _downstream->ParseWorkbook(context.request_id, *file.fdfsFileId);
         if (sheets.empty())
             throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_PARSE_FAILED);
         // 2.再将工作表数据导入数据库，返回按工作簿顺序排列的工作表映射。
-        auto mappings = _downstream->ImportExcelData(file, sheets, import_started);
+        auto mappings = _downstream->ImportExcelData(context, file, sheets, import_started);
         if (mappings.size() != sheets.size())
             throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
         // 3. 校验映射的工作表名与解析结果一致，且工作表名和表名均为有效 UTF-8 且长度不超过限制，表名不重复。
@@ -236,7 +236,7 @@ namespace chat2data
                 !tables.insert(mapping.table_name).second)
                 throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
         }
-        INF("Excel 导入完成，请求 ID {}，文件 ID {}，工作表数量 {}", request_id, file.fileId, mappings.size());
+        INF("Excel 导入完成，请求 ID {}，文件 ID {}，工作表数量 {}", context.request_id, file.fileId, mappings.size());
         return mappings;
     }
 
@@ -255,11 +255,11 @@ namespace chat2data
         transaction.commit();
     }
 
-    void FileBusiness::CleanFailedUpload(const FileInfoEntity &file, const FileOperation &operation, bool import_started)
+    void FileBusiness::CleanFailedUpload(const FileRequestContext &context, const FileInfoEntity &file, const FileOperation &operation, bool import_started)
     {
-        // 若导入已经开始需要清理下游表，否则只清理原件
+        // 导入请求发出后，先确认该批次的表已清理，再移除原件。
         if (import_started)
-            _downstream->DropTableExcel(file);
+            _downstream->DropTableExcel(context, file);
         if (file.fdfsFileId && !_storage.remove(*file.fdfsFileId))
         {
             ERR("上传失败后的原件清理失败，文件 ID {}，FastDFS ID {}", file.fileId, *file.fdfsFileId);
@@ -356,13 +356,13 @@ namespace chat2data
         return GetExcelFile(user_id, file_id).second;
     }
 
-    chat2Data::PreviewExcelResult FileBusiness::PreviewExcel(const std::string &user_id, const std::string &file_id, const std::string &sheet_name, int page, int page_size)
+    chat2Data::PreviewExcelResult FileBusiness::PreviewExcel(const FileRequestContext &context, const std::string &file_id, const std::string &sheet_name, int page, int page_size)
     {
         if (page < 0 || page_size < 0 || page_size > 100)
             throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_INVALID_INPUT);
         page = page == 0 || sheet_name.empty() ? 1 : page; // 默认为第一页；
         page_size = page_size == 0 ? 50 : page_size;       // 默认每页50行
-        const auto [file, mappings] = GetExcelFile(user_id, file_id);
+        const auto [file, mappings] = GetExcelFile(context.user_id, file_id);
         chat2Data::PreviewExcelResult result;
         result.set_file_id(file.fileId);
         result.set_file_name(file.fileName);
@@ -377,7 +377,7 @@ namespace chat2data
             // 遍历所有工作表映射，若指定了 sheet_name 则只预览匹配的工作表，否则预览全部工作表
             if (!sheet_name.empty() && mapping.worksheet_name != sheet_name)
                 continue;
-            auto sheet = _downstream->PreviewImportedWorksheet(file, mapping.table_name, page, page_size);
+            auto sheet = _downstream->PreviewImportedWorksheet(context, file, mapping.table_name, page, page_size);
             const auto rows = sheet.total_rows();
             if (rows < 0)
                 throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
@@ -443,19 +443,19 @@ namespace chat2data
         throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_CACHE_FAILED);
     }
 
-    void FileBusiness::DeleteFile(const std::string &user_id, const std::string &file_id)
+    void FileBusiness::DeleteFile(const FileRequestContext &context, const std::string &file_id)
     {
         // 1. 首次删除在行锁内写入删除中状态并清缓存，提交后进入资源清理。重试沿用删除中状态。
         auto operation = _data.LockOperation(file_id);
         auto transaction = operation.Begin();
-        auto file = FindOwned(user_id, file_id);
+        auto file = FindOwned(context.user_id, file_id);
         ReclaimExpired(*file, transaction);
         // 如果还在上传中则拒绝删除，避免清理正在上传的原件
         if (file->status == kFileUploading)
             throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_BUSY);
         if (file->status != kFileDeleting)
         {
-            CheckReady(*file, user_id);
+            CheckReady(*file, context.user_id);
             // 持有文件行锁时清缓存，防止读请求回填已有就绪状态。
             file->status = kFileDeleting;
             _data.Update(*file);
@@ -467,13 +467,13 @@ namespace chat2data
         if (file->fileExt == "xlsx")
         {
             _downstream->DeleteFileChatSessions(*file);
-            _downstream->DropTableExcel(*file);
+            _downstream->DropTableExcel(context, *file);
         }
         else if (_downstream->HasSQLiteFileConnections(*file))
         {
             // SQLite 仍被连接使用，恢复就绪后允许用户断开连接再重试。
             auto restore = operation.Begin();
-            file = FindOwned(user_id, file_id);
+            file = FindOwned(context.user_id, file_id);
             file->status = kFileReady;
             _data.Update(*file);
             ClearCache(file_id);
@@ -487,7 +487,7 @@ namespace chat2data
         // 3. DEL → 开启事务并 DELETE 文件记录 → 等待 500 毫秒 → 再次 DEL → 提交
         ClearCache(file_id);
         auto removal = operation.Begin();
-        file = FindOwned(user_id, file_id);
+        file = FindOwned(context.user_id, file_id);
         _data.Delete(*file);
         // 与用户服务一致，在事务提交前完成第二次清除，失败时回滚文件记录及映射
         std::this_thread::sleep_for(std::chrono::milliseconds(500));

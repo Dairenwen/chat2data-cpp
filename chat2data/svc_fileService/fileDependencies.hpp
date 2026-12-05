@@ -22,9 +22,17 @@ namespace chat2data
         std::function<bool(const std::string &)> remove;
     };
 
+    // 文件 RPC 向数据库子服务传递的请求标识和已鉴权身份
+    struct FileRequestContext
+    {
+        std::string request_id; // 关联当前请求的跨服务日志
+        std::string session_id; // 调用方已校验的登录会话 ID
+        std::string user_id;    // 调用方鉴权得到的用户 ID
+    };
+
     /**
      * @brief 文件业务调用下游能力的内部 C++ 接口。
-     * @note 方法名按本地业务职责定义，RPC 名称及字段由对应服务的 proto 确定。生产适配器通过已有 RPC 完成跨服务调用，这里为了方便存储和AI子服务未实现时的测试，提供了占位实现
+     * @note 生产适配器通过已有 RPC 访问 Excel 解析和数据库服务，AI 能力保留占位实现，等待接通
      */
     class FileDownstream
     {
@@ -38,20 +46,18 @@ namespace chat2data
          */
         virtual std::vector<chat2Data::WorksheetData> ParseWorkbook(const std::string &request_id, const std::string &fdfs_id) = 0;
 
-        // 存储接口约定按工作簿顺序入库，并逐项返回工作表原名与实际表名。
-        // 实际接入写 RPC 时关闭 brpc 自动重试，由文件业务处理失败后的资源清理。
-        // 发出导入请求前设置 import_started，超时后调用方据此保留清理上下文。
-        virtual std::vector<WorksheetMapping> ImportExcelData(const FileInfoEntity &file, const std::vector<chat2Data::WorksheetData> &sheets, bool &import_started) = 0;
+        // 按工作簿顺序导入并返回映射。发出 RPC 前设置 import_started，供文件业务在失败后清理批次。
+        virtual std::vector<WorksheetMapping> ImportExcelData(const FileRequestContext &context, const FileInfoEntity &file, const std::vector<chat2Data::WorksheetData> &sheets, bool &import_started) = 0;
 
-        // 成功表示旧导入已结束且其物理表已清理，表已不存在也算成功。旧导入仍在执行时报告 FILE_BUSY，调用方保留资源定位信息。
-        virtual void DropTableExcel(const FileInfoEntity &file) = 0;
+        // 按文件和原件批次清理动态表。导入仍在执行时报告 FILE_BUSY，调用方保留资源定位信息。
+        virtual void DropTableExcel(const FileRequestContext &context, const FileInfoEntity &file) = 0;
 
         /**
          * @brief 通过实际表名读取指定数据页。
          * @return 按导入顺序排列的列名、数据和总行数，总行数只统计数据行。
-         * @note 数据库服务接通时通过已有 GetTableData RPC 获取数据，再转换为 FilePreviewSheet。
+         * @note 通过 GetTableData 读取已入库的原表，分页信息由文件业务组装。
          */
-        virtual chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &file, const std::string &table_name, int page, int page_size) = 0;
+        virtual chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileRequestContext &context, const FileInfoEntity &file, const std::string &table_name, int page, int page_size) = 0;
 
         /**
          * @brief 查询 SQLite 文件是否有正在建立、已建立或正在清理的连接。
@@ -71,6 +77,6 @@ namespace chat2data
     };
 
     FileStorage MakeFastDfsStorage();
-    // 通过已发现的节点调用 Excel 解析和 SQLite 占用查询 RPC。
+    // 通过已发现的节点调用 Excel 解析和数据库 RPC
     std::unique_ptr<FileDownstream> MakeFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service, std::string db_service);
 }

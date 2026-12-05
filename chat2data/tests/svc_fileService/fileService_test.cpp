@@ -43,20 +43,22 @@ namespace
 
     constexpr char kOwner[] = "file-test-owner";
     constexpr char kWorkbook[] = "Excel test bytes";
+    constexpr char kSession[] = "file-test-session";
+    const FileRequestContext kFileRequest{"file-test", kSession, kOwner};
 
-    // 按文件记录模拟入库的工作表和会话关联，预览从同一份导入数据读取。
+    // 会话关联由替身模拟，解析和数据库操作可以委托给真实 RPC 适配器。
     class DownstreamStub final : public FileDownstream
     {
     public:
-        explicit DownstreamStub(std::unique_ptr<FileDownstream> parser = nullptr)
-            : _parser(std::move(parser))
+        explicit DownstreamStub(std::unique_ptr<FileDownstream> excel_services = nullptr)
+            : _excel_services(std::move(excel_services))
         {
         }
 
         std::vector<chat2Data::WorksheetData> ParseWorkbook(const std::string &request_id, const std::string &fdfs_id) override
         {
-            if (_parser)
-                return _parser->ParseWorkbook(request_id, fdfs_id);
+            if (_excel_services)
+                return _excel_services->ParseWorkbook(request_id, fdfs_id);
 
             std::vector<chat2Data::WorksheetData> sheets(2);
             sheets[0].set_name("汇总");
@@ -79,10 +81,13 @@ namespace
             return sheets;
         }
 
-        std::vector<WorksheetMapping> ImportExcelData(const FileInfoEntity &file,
+        std::vector<WorksheetMapping> ImportExcelData(const FileRequestContext &context, const FileInfoEntity &file,
                                                       const std::vector<chat2Data::WorksheetData> &sheets,
                                                       bool &import_started) override
         {
+            if (_excel_services)
+                return _excel_services->ImportExcelData(context, file, sheets, import_started);
+
             EXPECT_EQ(file.status, kFileUploading);
             EXPECT_EQ(file.userId, kOwner);
             EXPECT_FALSE(file.fileId.empty());
@@ -104,8 +109,11 @@ namespace
             return mappings;
         }
 
-        void DropTableExcel(const FileInfoEntity &file) override
+        void DropTableExcel(const FileRequestContext &context, const FileInfoEntity &file) override
         {
+            if (_excel_services)
+                return _excel_services->DropTableExcel(context, file);
+
             EXPECT_EQ(file.userId, kOwner);
             EXPECT_TRUE(file.fdfsFileId);
             if (drop_error != chat2data::ErrorCode::SUCCESS)
@@ -120,9 +128,12 @@ namespace
             }
         }
 
-        chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &file, const std::string &table,
-                                                  int page, int page_size) override
+        chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileRequestContext &context, const FileInfoEntity &file,
+                                                            const std::string &table, int page, int page_size) override
         {
+            if (_excel_services)
+                return _excel_services->PreviewImportedWorksheet(context, file, table, page, page_size);
+
             EXPECT_EQ(file.userId, kOwner);
             EXPECT_EQ(file.status, kFileReady);
             std::lock_guard<std::mutex> guard(_mutex);
@@ -199,7 +210,7 @@ namespace
             std::vector<WorksheetMapping> mappings;
         };
 
-        std::unique_ptr<FileDownstream> _parser;
+        std::unique_ptr<FileDownstream> _excel_services;
         std::mutex _mutex;
         std::map<std::string, ImportedFile> _imports;
         std::map<std::string, std::set<std::string>> _sessions;
@@ -208,8 +219,8 @@ namespace
     template <typename Request>
     void SetIdentity(Request &request, const std::string &user = kOwner)
     {
-        request.set_request_id("file-test");
-        request.set_session_id("file-test-session");
+        request.set_request_id(kFileRequest.request_id);
+        request.set_session_id(kSession);
         request.set_user_id(user);
     }
 
@@ -273,6 +284,13 @@ namespace
         server.Stop(0);
         server.Join();
     }
+
+    // 每次联调使用独立的数据库服务状态目录，由用例结束时清理。
+    struct TestDirectory
+    {
+        std::filesystem::path path = std::filesystem::temp_directory_path() / ("file-db-rpc-" + Utils::GenerateSecureId());
+        ~TestDirectory() { std::filesystem::remove_all(path); }
+    };
 
     class FileServiceTest : public ::testing::Test
     {
@@ -383,6 +401,17 @@ namespace
             return data.FindForUpdate(id);
         }
 
+        MySQLConfig DbConfig() const
+        {
+            MySQLConfig config;
+            config.host = FLAGS_mysql_host;
+            config.port = FLAGS_mysql_port;
+            config.username = FLAGS_mysql_user;
+            config.password = FLAGS_mysql_password;
+            config.database = schema;
+            return config;
+        }
+
         std::string schema;
         std::string acl_user;
         bool created = false;
@@ -403,21 +432,21 @@ namespace
         const auto id = RegisterExcel();
         EXPECT_TRUE(business->GetFileList(kOwner).empty());
 
-        business->UploadFile("upload", kOwner, id, kWorkbook);
+        business->UploadFile({"upload", kSession, kOwner}, id, kWorkbook);
         ExpectError(chat2data::ErrorCode::FILE_ALREADY_UPLOADED, [&]
-                    { business->UploadFile("upload", kOwner, id, kWorkbook); });
+                    { business->UploadFile({"upload", kSession, kOwner}, id, kWorkbook); });
         ASSERT_EQ(business->GetFileList(kOwner).size(), 1U);
         EXPECT_EQ(business->DownloadFile(kOwner, id), std::make_pair(std::string("年度报表.xlsx"), std::string(kWorkbook)));
 
-        const auto first = business->PreviewExcel(kOwner, id, "", 0, 0);
+        const auto first = business->PreviewExcel(kFileRequest, id, "", 0, 0);
         ASSERT_EQ(first.excel_data().sheets_size(), 2);
         EXPECT_EQ(first.excel_data().sheets(0).name(), "汇总");
         EXPECT_EQ(first.excel_data().sheets(1).name(), "明细");
         EXPECT_EQ(first.excel_data().sheets(1).total_pages(), 1);
-        const auto second = business->PreviewExcel(kOwner, id, "汇总", 2, 2);
+        const auto second = business->PreviewExcel(kFileRequest, id, "汇总", 2, 2);
         EXPECT_EQ(second.excel_data().sheets(0).data(0).cells(0), "3");
         ExpectError(chat2data::ErrorCode::FILE_INVALID_INPUT, [&]
-                    { business->PreviewExcel(kOwner, id, "汇总", 3, 2); });
+                    { business->PreviewExcel(kFileRequest, id, "汇总", 3, 2); });
 
         // 缓存命中时仍校验文件归属和状态。
         const auto mappings = business->GetWorksheetDBTables(kOwner, id);
@@ -443,7 +472,7 @@ namespace
         business->HandleFileChatSessionMap(kOwner, id, "chat-2");
         business->HandleFileChatSessionMap(kOwner, id, "chat-1");
         EXPECT_EQ(downstream->SessionCount(id), 2U);
-        business->DeleteFile(kOwner, id);
+        business->DeleteFile(kFileRequest, id);
         EXPECT_EQ(downstream->SessionCount(id), 0U);
         EXPECT_FALSE(downstream->HasImportedFile(id));
         EXPECT_TRUE(originals.empty());
@@ -463,7 +492,7 @@ namespace
         downstream->fail_import = true;
         downstream->drop_error = chat2data::ErrorCode::FILE_BUSY;
         ExpectError(chat2data::ErrorCode::FILE_BUSY, [&]
-                    { business->UploadFile("first", kOwner, id, kWorkbook); });
+                    { business->UploadFile({"first", kSession, kOwner}, id, kWorkbook); });
         EXPECT_TRUE(downstream->HasImportedFile(id));
         const auto failed = ReadRecord(id);
         ASSERT_TRUE(failed);
@@ -476,7 +505,7 @@ namespace
         downstream->drop_error = chat2data::ErrorCode::SUCCESS;
         // 附件大小有误时继续保留上一次的原件和上传中状态。
         ExpectError(chat2data::ErrorCode::FILE_INVALID_INPUT, [&]
-                    { business->UploadFile("wrong-size", kOwner, id, "short"); });
+                    { business->UploadFile({"wrong-size", kSession, kOwner}, id, "short"); });
         const auto unchanged = ReadRecord(id);
         ASSERT_TRUE(unchanged);
         EXPECT_EQ(unchanged->status, kFileUploading);
@@ -485,7 +514,7 @@ namespace
         EXPECT_EQ(originals.size(), 1U);
 
         ExpectError(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED, [&]
-                    { business->UploadFile("second", kOwner, id, kWorkbook); });
+                    { business->UploadFile({"second", kSession, kOwner}, id, kWorkbook); });
         const auto pending = ReadRecord(id);
         ASSERT_TRUE(pending);
         EXPECT_EQ(pending->status, kFilePending);
@@ -495,7 +524,7 @@ namespace
         EXPECT_TRUE(originals.empty());
 
         downstream->fail_import = false;
-        business->UploadFile("third", kOwner, id, kWorkbook);
+        business->UploadFile({"third", kSession, kOwner}, id, kWorkbook);
         EXPECT_EQ(business->GetFileInfo(kOwner, id).fileId, id);
     }
 
@@ -569,11 +598,7 @@ namespace
     // 通过真实的文件服务和数据库服务 RPC 串起 SQLite 建连、占用检查及删除。
     TEST_F(FileServiceTest, DeletesSQLiteAfterDatabaseServiceReleasesConnection)
     {
-        struct TestDirectory
-        {
-            std::filesystem::path path;
-            ~TestDirectory() { std::filesystem::remove_all(path); }
-        } directory{std::filesystem::temp_directory_path() / ("file-db-rpc-" + Utils::GenerateSecureId())};
+        TestDirectory directory;
         std::filesystem::create_directory(directory.path);
         const auto source = directory.path / "sales.db";
         sqlite3 *raw = nullptr;
@@ -609,12 +634,7 @@ namespace
         const auto &id = uploaded.result().file_id();
         file_ids.push_back(id);
 
-        MySQLConfig config;
-        config.host = FLAGS_mysql_host;
-        config.port = FLAGS_mysql_port;
-        config.username = FLAGS_mysql_user;
-        config.password = FLAGS_mysql_password;
-        config.database = schema;
+        const auto config = DbConfig();
         auto files = MakeDBFileDependencies(database, channels, "fileService", 1000);
         files.download = storage.download;
         DatabaseFactory factory;
@@ -655,18 +675,18 @@ namespace
     TEST_F(FileServiceTest, DeleteRetriesAfterDownstreamCleanupFailure)
     {
         const auto id = RegisterExcel();
-        business->UploadFile("upload", kOwner, id, kWorkbook);
+        business->UploadFile({"upload", kSession, kOwner}, id, kWorkbook);
         ASSERT_EQ(business->GetWorksheetDBTables(kOwner, id).size(), 2U);
 
         downstream->drop_error = chat2data::ErrorCode::FILE_DEPENDENCY_FAILED;
         ExpectError(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED, [&]
-                    { business->DeleteFile(kOwner, id); });
+                    { business->DeleteFile(kFileRequest, id); });
         ASSERT_EQ(ReadRecord(id)->status, kFileDeleting);
         EXPECT_EQ(redis->exists("file:" + id), 0);
         EXPECT_EQ(redis->exists("worksheet:" + id), 0);
         EXPECT_EQ(originals.size(), 1U);
         downstream->drop_error = chat2data::ErrorCode::SUCCESS;
-        business->DeleteFile(kOwner, id);
+        business->DeleteFile(kFileRequest, id);
         EXPECT_FALSE(ReadRecord(id));
     }
 
@@ -675,7 +695,7 @@ namespace
     {
         const auto id = RegisterExcel();
         Execute(*database, "UPDATE tbl_fileInfo SET uploadTime = 0 WHERE fileId = '" + id + "'");
-        ExpectError(chat2data::ErrorCode::FILE_UPLOAD_EXPIRED, [&] { business->UploadFile("expired", kOwner, id, kWorkbook); });
+        ExpectError(chat2data::ErrorCode::FILE_UPLOAD_EXPIRED, [&] { business->UploadFile({"expired", kSession, kOwner}, id, kWorkbook); });
         EXPECT_FALSE(ReadRecord(id));
     }
 
@@ -697,7 +717,7 @@ namespace
                 throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED);
         };
 
-        auto upload = std::async(std::launch::async, [&] { business->UploadFile("first", kOwner, id, kWorkbook); });
+        auto upload = std::async(std::launch::async, [&] { business->UploadFile({"first", kSession, kOwner}, id, kWorkbook); });
         ASSERT_EQ(started.wait_for(std::chrono::seconds(3)), std::future_status::ready);
         const auto uploading = ReadRecord(id);
         ASSERT_TRUE(uploading);
@@ -705,10 +725,10 @@ namespace
         EXPECT_EQ(*uploading->fdfsFileId, started.get());
         EXPECT_EQ(uploading->status, kFileUploading);
         // 导入期间文件行可查询，同一个文件的写操作仍被命名锁拦住。
-        ExpectError(chat2data::ErrorCode::FILE_BUSY, [&] { business->UploadFile("duplicate", kOwner, id, kWorkbook); });
-        ExpectError(chat2data::ErrorCode::FILE_BUSY, [&] { business->DeleteFile(kOwner, id); });
+        ExpectError(chat2data::ErrorCode::FILE_BUSY, [&] { business->UploadFile({"duplicate", kSession, kOwner}, id, kWorkbook); });
+        ExpectError(chat2data::ErrorCode::FILE_BUSY, [&] { business->DeleteFile(kFileRequest, id); });
         ExpectError(chat2data::ErrorCode::FILE_UNAVAILABLE, [&] { business->GetFileInfo(kOwner, id); });
-        business->UploadFile("another", kOwner, another, kWorkbook);
+        business->UploadFile({"another", kSession, kOwner}, another, kWorkbook);
         EXPECT_EQ(business->GetFileList(kOwner).size(), 1U);
 
         resume.set_value();
@@ -721,7 +741,7 @@ namespace
     TEST_F(FileServiceTest, RollbackWhenSecondCacheClearFails)
     {
         const auto id = RegisterExcel();
-        business->UploadFile("upload", kOwner, id, kWorkbook);
+        business->UploadFile({"upload", kSession, kOwner}, id, kWorkbook);
         const auto gate_id = chat2data::Utils::GenerateSecureId();
         // 暂停 DELETE，使测试能在第一次删缓存之后撤销专用客户端的 DEL 权限。
         const auto gate_name = "chat2data:file:" + gate_id;
@@ -743,7 +763,7 @@ namespace
             auto pause = data.LockOperation(gate_id);
             remove = std::async(std::launch::async, [&]
                                 { ExpectError(chat2data::ErrorCode::FILE_CACHE_FAILED, [&]
-                                              { deletion.DeleteFile(kOwner, id); }); });
+                                              { deletion.DeleteFile(kFileRequest, id); }); });
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
             bool deleting = false;
             while (!deleting && std::chrono::steady_clock::now() < deadline)
@@ -781,12 +801,12 @@ namespace
             EXPECT_EQ(data.FindWorksheets(id).size(), 2U);
         }
 
-        business->DeleteFile(kOwner, id);
+        business->DeleteFile(kFileRequest, id);
         EXPECT_FALSE(ReadRecord(id));
     }
 
-    // 使用真实 FastDFS 和解析 RPC，将工作簿交给注入的存储和 AI 替身处理。
-    TEST_F(FileServiceTest, UploadsRealWorkbookWithInjectedStorageAndAi)
+    // 使用真实 FastDFS、解析 RPC 和数据库 RPC 完成工作簿上传、预览及清理。
+    TEST_F(FileServiceTest, UploadsPreviewsAndDeletesWorkbookThroughDatabaseRpc)
     {
         using Breezefdfs::FDFSClient;
         Breezefdfs::fdfs_settings settings;
@@ -819,39 +839,129 @@ namespace
         };
 
         chat2data::ExcelParserServiceImpl parser(chat2data::ExcelParserBusiness(FDFSClient::download_to_file));
-        brpc::Server server;
-        ASSERT_EQ(server.AddService(&parser, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
-        ASSERT_EQ(server.Start(0, nullptr), 0);
+        brpc::Server parser_server;
+        ASSERT_EQ(parser_server.AddService(&parser, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
+        ASSERT_EQ(parser_server.Start(0, nullptr), 0);
         auto channels = std::make_shared<SvcChannels>();
         channels->setWatch("excelService");
-        channels->addNode("excelService", "127.0.0.1:" + std::to_string(server.listen_address().port));
+        channels->setWatch("dbService");
+        channels->addNode("excelService", "127.0.0.1:" + std::to_string(parser_server.listen_address().port));
 
+        TestDirectory directory;
+        const auto config = DbConfig();
+        DatabaseFactory factory;
+        DBBusiness db([&factory](const DBConfig &incoming) { return factory.createDatabase(incoming); },
+                      MakeDBFileDependencies(database, channels, "fileService", 1000),
+                      directory.path / "state", "test-node", config, 100, DBLimits{});
+        DBServiceImpl db_service(db);
+        brpc::Server db_server;
+        ASSERT_EQ(db_server.AddService(&db_service, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
+        ASSERT_EQ(db_server.Start(0, nullptr), 0);
+
+        // 只替换 AI 会话操作，整组工作表通过生产适配器入库。
         auto dependency = std::make_unique<DownstreamStub>(MakeFileDownstream(channels, "excelService", "dbService"));
         auto *services = dependency.get();
-        FileBusiness file_service(FileData(database, redis), storage, std::move(dependency));
+        FileServiceImpl file_service(FileBusiness(FileData(database, redis), storage, std::move(dependency)));
         auto info = WorkbookInfo("原始工作簿.xlsx");
         info.set_file_size(bytes.size());
-        const auto id = file_service.UploadFileInfo(kOwner, info);
+        chat2Data::UploadFileInfoRequest registration;
+        SetIdentity(registration);
+        *registration.mutable_file_info() = info;
+        chat2Data::UploadFileInfoResponse registered;
+        file_service.UploadFileInfo(nullptr, &registration, &registered, nullptr);
+        ASSERT_EQ(registered.error_code(), 0) << registered.error_msg();
+        const auto &id = registered.result().file_id();
         file_ids.push_back(id);
-        file_service.UploadFile("parse-test", kOwner, id, bytes);
+
+        // 服务发现尚未提供数据库节点时清理本次原件，接通后用原文件 ID 重新上传。
+        chat2Data::UploadFileRequest upload;
+        SetIdentity(upload);
+        upload.set_file_id(id);
+        brpc::Controller upload_controller;
+        upload_controller.request_attachment().append(bytes);
+        chat2Data::UploadFileResponse uploaded;
+        file_service.UploadFile(&upload_controller, &upload, &uploaded, nullptr);
+        EXPECT_EQ(uploaded.error_code(), static_cast<int>(ErrorCode::FILE_DEPENDENCY_FAILED));
+        const auto pending = ReadRecord(id);
+        ASSERT_TRUE(pending);
+        EXPECT_EQ(pending->status, kFilePending);
+        EXPECT_FALSE(pending->fdfsFileId);
+        channels->addNode("dbService", "127.0.0.1:" + std::to_string(db_server.listen_address().port));
+        file_service.UploadFile(&upload_controller, &upload, &uploaded, nullptr);
+        ASSERT_EQ(uploaded.error_code(), 0) << uploaded.error_msg();
+        EXPECT_EQ(uploaded.result().file_id(), id);
         ASSERT_TRUE(original.remote);
 
-        const auto preview = file_service.PreviewExcel(kOwner, id, "", 1, 50);
-        ASSERT_GT(preview.excel_data().sheets_size(), 1);
-        EXPECT_GT(preview.excel_data().sheets(0).data_size(), 0);
-        EXPECT_TRUE(services->HasImportedFile(id));
-        EXPECT_EQ(file_service.DownloadFile(kOwner, id).second, bytes);
-        file_service.HandleFileChatSessionMap(kOwner, id, "real-workbook-session");
+        // 先按工作簿顺序预览各表，再翻到销售记录的第二页。
+        chat2Data::PreviewExcelRequest preview;
+        SetIdentity(preview);
+        preview.set_file_id(id);
+        chat2Data::PreviewExcelResponse previewed;
+        file_service.PreviewExcel(nullptr, &preview, &previewed, nullptr);
+        ASSERT_EQ(previewed.error_code(), 0) << previewed.error_msg();
+        const auto &sheets = previewed.result().excel_data().sheets();
+        ASSERT_EQ(sheets.size(), 3);
+        EXPECT_EQ(sheets[0].name(), "销售记录");
+        EXPECT_EQ(sheets[1].name(), "员工名单");
+        EXPECT_EQ(sheets[2].name(), "备注 表");
+
+        chat2Data::DownloadFileRequest download;
+        SetIdentity(download);
+        download.set_file_id(id);
+        brpc::Controller download_controller;
+        chat2Data::DownloadFileResponse downloaded;
+        file_service.DownloadFile(&download_controller, &download, &downloaded, nullptr);
+        ASSERT_EQ(downloaded.error_code(), 0) << downloaded.error_msg();
+        EXPECT_EQ(download_controller.response_attachment().to_string(), bytes);
+
+        preview.set_sheet_name("销售记录");
+        preview.set_page_number(2);
+        preview.set_page_size(1);
+        file_service.PreviewExcel(nullptr, &preview, &previewed, nullptr);
+        ASSERT_EQ(previewed.error_code(), 0) << previewed.error_msg();
+        ASSERT_EQ(previewed.result().excel_data().sheets_size(), 1);
+        const auto &second = previewed.result().excel_data().sheets(0);
+        EXPECT_EQ(second.current_page(), 2);
+        EXPECT_EQ(second.total_rows(), 2);
+        EXPECT_EQ(second.total_pages(), 2);
+        ASSERT_EQ(second.columns_size(), 4);
+        EXPECT_EQ(second.columns(0), "商品");
+        ASSERT_EQ(second.data_size(), 1);
+        EXPECT_EQ(second.data(0).cells(0), "鼠标");
+
+        chat2Data::HandleFileChatSessionMapRequest association;
+        SetIdentity(association);
+        association.set_file_id(id);
+        association.set_chat_session_id("real-workbook-session");
+        chat2Data::HandleFileChatSessionMapResponse associated;
+        file_service.HandleFileChatSessionMap(nullptr, &association, &associated, nullptr);
+        ASSERT_EQ(associated.error_code(), 0) << associated.error_msg();
         EXPECT_EQ(services->SessionCount(id), 1U);
 
-        file_service.DeleteFile(kOwner, id);
+        // 保存实际表名，删除后通过 MySQL 核对物理表已清理。
+        std::vector<WorksheetMapping> mappings;
+        {
+            FileData data(database, redis);
+            auto transaction = data.Begin();
+            mappings = data.FindWorksheets(id);
+        }
+        ASSERT_EQ(mappings.size(), 3U);
+        chat2Data::DeleteFileRequest deletion;
+        SetIdentity(deletion);
+        deletion.set_file_id(id);
+        chat2Data::DeleteFileResponse deleted;
+        file_service.DeleteFile(nullptr, &deletion, &deleted, nullptr);
+        ASSERT_EQ(deleted.error_code(), 0) << deleted.error_msg();
         EXPECT_FALSE(ReadRecord(id));
-        EXPECT_FALSE(services->HasImportedFile(id));
+        auto mysql = factory.createDatabase(config);
+        ASSERT_TRUE(mysql->connect());
+        const auto tables = mysql->listTables();
+        ASSERT_TRUE(tables);
+        for (const auto &mapping : mappings)
+            EXPECT_EQ(tables.value.end(), std::find(tables.value.begin(), tables.value.end(), mapping.table_name));
         EXPECT_EQ(services->SessionCount(id), 0U);
         EXPECT_TRUE(storage.remove(*original.remote)); // Storage 返回原件已不存在时，重复清理可成功。
         original.remote.reset();
-        server.Stop(0);
-        server.Join();
     }
 
 }

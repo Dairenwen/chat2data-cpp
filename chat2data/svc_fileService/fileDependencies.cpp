@@ -48,7 +48,7 @@ namespace chat2data
             return false;
         }
 
-        // 文件服务的内部适配器，负责调用 Excel 解析和 SQLite 占用查询
+        // 文件服务通过此适配器调用 Excel 解析和数据库服务
         class RpcFileDownstream final : public FileDownstream
         {
         public:
@@ -99,6 +99,84 @@ namespace chat2data
                 return sheets;
             }
 
+            std::vector<WorksheetMapping> ImportExcelData(const FileRequestContext &context, const FileInfoEntity &file, const std::vector<chat2Data::WorksheetData> &sheets, bool &import_started) override
+            {
+                // 1. 获取channel连接并设置请求的跨服务日志、会话和用户信息，以及文件 ID
+                const auto channel = DatabaseChannel();
+                chat2Data::ImportExcelDataRequest request;
+                SetDatabaseScope(request, context, file);
+                request.set_fdfs_file_id(*file.fdfsFileId);
+                for (const auto &sheet : sheets)
+                    *request.add_worksheets() = sheet;
+                chat2Data::ImportExcelDataResponse response;
+
+                // 发出整批导入前记录批次可能已开始，超时后由文件业务继续清理。
+                import_started = true;
+                // 2. 调用数据库 RPC 并检查请求和响应的跨服务日志
+                const auto code = CallDatabase(*channel, request, response, &chat2Data::DatabaseService_Stub::ImportExcelData, "ImportExcelData");
+                if (code != ErrorCode::SUCCESS)
+                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+
+                // 保留工作簿顺序，由文件业务核对映射后一起提交就绪状态。
+                std::vector<WorksheetMapping> mappings;
+                mappings.reserve(response.result().worksheets_size());
+                // 3. 处理调用结果
+                for (const auto &sheet : response.result().worksheets())
+                    mappings.push_back({sheet.worksheet_name(), sheet.table_name()});
+                return mappings;
+            }
+
+            void DropTableExcel(const FileRequestContext &context, const FileInfoEntity &file) override
+            {
+                // 1. 获取channel连接并设置请求的跨服务日志、会话和用户信息，以及文件 ID
+                const auto channel = DatabaseChannel();
+                chat2Data::DropTableExcelRequest request;
+                SetDatabaseScope(request, context, file);
+                // 同一业务文件可以重传，通过原件 ID 定位本次待清理的批次。
+                request.set_fdfs_file_id(*file.fdfsFileId);
+                chat2Data::DropTableExcelResponse response;
+                // 2. 调用数据库子服务中的 DropTableExcel RPC 并检查请求和响应的跨服务日志
+                const auto code = CallDatabase(*channel, request, response, &chat2Data::DatabaseService_Stub::DropTableExcel, "DropTableExcel");
+                if (code == ErrorCode::DB_IMPORT_BUSY)
+                    throw Chat2DataException(ErrorCode::FILE_BUSY);
+                if (code != ErrorCode::SUCCESS)
+                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+            }
+
+            chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileRequestContext &context, const FileInfoEntity &file, const std::string &table_name, int page, int page_size) override
+            {
+                // 1. 获取channel连接并设置请求的跨服务日志、会话和用户信息，以及文件 ID
+                const auto channel = DatabaseChannel();
+                chat2Data::GetTableDataRequest request;
+                SetDatabaseScope(request, context, file);
+                // 文件预览使用内部 Excel 连接读取已导入的原表
+                request.set_connection_id("excel_default");
+                request.set_table_name(table_name);
+                request.set_force_original(true);
+                request.set_page_number(page);
+                request.set_page_size(page_size);
+                chat2Data::GetTableDataResponse response;
+                // 2. 通过数据库子服务获取指定表的分页数据
+                const auto code = CallDatabase(*channel, request, response, &chat2Data::DatabaseService_Stub::GetTableData, "GetTableData");
+                if (code == ErrorCode::DB_INVALID_INPUT)
+                    throw Chat2DataException(ErrorCode::FILE_INVALID_INPUT);
+                if (code == ErrorCode::DB_RESULT_LIMIT)
+                    throw Chat2DataException(ErrorCode::FILE_PREVIEW_TOO_LARGE);
+                if (code != ErrorCode::SUCCESS)
+                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                // 3. 处理请求结果
+                // 数据库已按原始行列顺序返回用户数据，文件业务补充工作表名和分页信息
+                chat2Data::FilePreviewSheet sheet;
+                auto *result = response.mutable_result();
+                for (const auto &column : result->table_schema().column_info())
+                    sheet.add_columns(column.name());
+                auto *data = result->mutable_table_data();
+                sheet.set_total_rows(data->total_rows());
+                for (auto &row : *data->mutable_rows())
+                    sheet.add_data()->mutable_cells()->Swap(row.mutable_cells());
+                return sheet;
+            }
+
             bool HasSQLiteFileConnections(const FileInfoEntity &file) override
             {
                 const auto channel = _channels->getNode(_db_service);
@@ -121,14 +199,54 @@ namespace chat2data
                 return response.result().in_use();
             }
 
-            // Excel 入库、预览、清表及 AI 依赖保留占位实现。
-            std::vector<WorksheetMapping> ImportExcelData(const FileInfoEntity &, const std::vector<chat2Data::WorksheetData> &, bool &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
-            void DropTableExcel(const FileInfoEntity &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
-            chat2Data::FilePreviewSheet PreviewImportedWorksheet(const FileInfoEntity &, const std::string &, int, int) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
+            // AI 依赖保留占位实现，等待接通：
             void UpdateSessionFile(const FileInfoEntity &, const std::string &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
             void DeleteFileChatSessions(const FileInfoEntity &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
 
         private:
+            // 获取数据库服务的已发现节点
+            std::shared_ptr<brpc::Channel> DatabaseChannel() const
+            {
+                auto channel = _channels->getNode(_db_service);
+                if (!channel)
+                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                return channel;
+            }
+
+            // 设置数据库 RPC 请求的跨服务日志、会话和用户信息，以及文件 ID。
+            template <typename Request>
+            static void SetDatabaseScope(Request &request, const FileRequestContext &context, const FileInfoEntity &file)
+            {
+                request.set_request_id(context.request_id);
+                request.set_session_id(context.session_id);
+                request.set_user_id(context.user_id);
+                request.set_file_id(file.fileId);
+            }
+
+            // 调用数据库 RPC 并检查请求和响应的跨服务日志，返回下游业务错误码。
+            template <typename Request, typename Response, typename Method>
+            static ErrorCode CallDatabase(brpc::Channel &channel, const Request &request, Response &response, Method method, const char *operation)
+            {
+                brpc::Controller controller;
+                // 上传和清理的重试由文件业务安排，每次调用只发出一次请求
+                controller.set_max_retry(0);
+                chat2Data::DatabaseService_Stub stub(&channel);
+                // 调用数据库子服务的指定 RPC 方法
+                (stub.*method)(&controller, &request, &response, nullptr);
+                if (controller.Failed() || response.request_id() != request.request_id())
+                {
+                    WRN("调用数据库 RPC {} 失败，请求 ID {}，文件 ID {}，RPC 错误码 {}", operation, request.request_id(), request.file_id(), controller.ErrorCode());
+                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                }
+
+                const auto code = static_cast<ErrorCode>(response.error_code());
+                if (code != ErrorCode::SUCCESS)
+                {
+                    WRN("数据库 RPC {} 返回业务错误，请求 ID {}，文件 ID {}，下游错误码 {}", operation, request.request_id(), request.file_id(), response.error_code());
+                }
+                return code;
+            }
+
             static void CheckParserResponse(const brpc::Controller &controller, int error_code, const std::string &request_id, const std::string &response_request_id)
             {
                 if (controller.Failed())

@@ -25,13 +25,13 @@ namespace chat2data
         std::string UploadFileInfo(const std::string &user_id, const chat2Data::FileInfo &info);
         /**
          * @brief 保存 Excel 原件，解析工作簿并导入工作表。
-         * @param request_id 用于关联 Excel 解析请求和日志。
+         * @param context 上传请求的标识和已鉴权身份。
          * @param file_id 第一步登记返回的文件 ID。
          * @param content 上传的原始文件字节。
          * @note 命名锁覆盖整个上传，文件行锁保护每次状态变更。导入完成后一次提交工作表映射和就绪状态。
          *       清理成功后可在原期限内使用同一文件 ID 重试。
          */
-        void UploadFile(const std::string &request_id, const std::string &user_id, const std::string &file_id, const std::string &content);
+        void UploadFile(const FileRequestContext &context, const std::string &file_id, const std::string &content);
         /**
          * @brief 检查 SQLite 快照的文件名、大小和文件头，再保存原件。
          * @param filename 含 .db 扩展名的原始文件名。
@@ -66,7 +66,7 @@ namespace chat2data
          * @param page 从 1 开始的页码，0 取默认值 1。
          * @param page_size 每页数据行数，0 取默认值 50。
          */
-        chat2Data::PreviewExcelResult PreviewExcel(const std::string &user_id, const std::string &file_id, const std::string &sheet_name, int page, int page_size);
+        chat2Data::PreviewExcelResult PreviewExcel(const FileRequestContext &context, const std::string &file_id, const std::string &sheet_name, int page, int page_size);
 
         /**
          * @brief 将已就绪 Excel 文件交给 AI 子服务关联聊天会话。
@@ -77,7 +77,7 @@ namespace chat2data
          * @brief 清理下游资源、FastDFS 原件和文件数据库记录。
          * @note 先提交删除中状态，再清理下游资源。最后在删除记录前和提交删除事务前各清一次缓存。清理失败后保留删除中状态和资源标识，调用方沿用原文件 ID 重试。
          */
-        void DeleteFile(const std::string &user_id, const std::string &file_id);
+        void DeleteFile(const FileRequestContext &context, const std::string &file_id);
 
     private:
         using ExcelFile = std::pair<FileInfoEntity, std::vector<WorksheetMapping>>;
@@ -89,15 +89,15 @@ namespace chat2data
         // 合并读取文件和工作表映射缓存，缺项在校验数据库记录后回填。
         ExcelFile GetExcelFile(const std::string &user_id, const std::string &file_id);
         // 处理上传的原件，先上传原件再提交就绪状态。
-        void ProcessUpload(const std::string &request_id, FileInfoEntity &file, const std::string &content, const FileOperation &operation);
+        void ProcessUpload(const FileRequestContext &context, FileInfoEntity &file, const std::string &content, const FileOperation &operation);
         // 保存原件并记录定位信息，供解析、导入和失败清理使用。
         void SaveOriginal(FileInfoEntity &file, const std::string &content, const FileOperation &operation);
         // 解析工作簿并导入数据，返回按工作簿顺序排列的工作表映射。
-        std::vector<WorksheetMapping> ImportExcel(const std::string &request_id, const FileInfoEntity &file, bool &import_started);
+        std::vector<WorksheetMapping> ImportExcel(const FileRequestContext &context, const FileInfoEntity &file, bool &import_started);
         // 完成上传后提交工作表映射和就绪状态，供后续下载和预览使用。
         void CompleteUpload(const FileInfoEntity &file, const std::vector<WorksheetMapping> &sheets, const FileOperation &operation);
         // 清理失败的上传资源，供调用方沿用原文件 ID 重试。
-        void CleanFailedUpload(const FileInfoEntity &file, const FileOperation &operation, bool import_started);
+        void CleanFailedUpload(const FileRequestContext &context, const FileInfoEntity &file, const FileOperation &operation, bool import_started);
         // 清理缓存
         void ClearCache(const std::string &file_id);
 
