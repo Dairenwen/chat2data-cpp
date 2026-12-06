@@ -31,7 +31,7 @@ set_target_properties(gateway_service PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(gateway_service PRIVATE "${CPP_HTTPLIB_INCLUDE_DIR}")
 # 网关挂载 wwwroot 下的产物目录
 target_compile_definitions(gateway_service PRIVATE CHAT2DATA_WWWROOT="${CMAKE_CURRENT_SOURCE_DIR}/../wwwroot/dist")
-target_link_libraries(gateway_service PRIVATE gateway_breezekit user_service_proto file_service_proto chat2data_common)
+target_link_libraries(gateway_service PRIVATE gateway_breezekit user_service_proto file_service_proto db_service_proto chat2data_common)
 
 if(BUILD_TESTING)
     find_package(GTest REQUIRED)
@@ -42,7 +42,7 @@ if(BUILD_TESTING)
     set_target_properties(gateway_test PROPERTIES CXX_EXTENSIONS OFF)
     target_include_directories(gateway_test PRIVATE "${CPP_HTTPLIB_INCLUDE_DIR}")
     target_compile_definitions(gateway_test PRIVATE GATEWAY_TEST_EXECUTABLE="$<TARGET_FILE:gateway_service>")
-    target_link_libraries(gateway_test PRIVATE GTest::gtest_main gateway_breezekit user_service_proto file_service_proto chat2data_common)
+    target_link_libraries(gateway_test PRIVATE GTest::gtest_main gateway_breezekit user_service_proto file_service_proto db_service_proto chat2data_common)
     add_dependencies(gateway_test gateway_service)
     # 网关默认创建 HTTP 工作线程池，串行运行进程级测试以控制资源占用
     gtest_discover_tests(gateway_test DISCOVERY_TIMEOUT 30 PROPERTIES TIMEOUT 90 RESOURCE_LOCK gateway_process)

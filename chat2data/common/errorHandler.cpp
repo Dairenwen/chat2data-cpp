@@ -96,6 +96,7 @@ namespace chat2data
             {ErrorCode::GATEWAY_USER_RPC_FAILED, "网关无法调用用户服务"},
             {ErrorCode::GATEWAY_NOT_IMPLEMENTED, "后端接口暂未接通"},
             {ErrorCode::GATEWAY_FILE_RPC_FAILED, "网关无法调用文件服务"},
+            {ErrorCode::GATEWAY_DB_RPC_FAILED, "网关无法调用数据库服务"},
         };
 
         const auto it = descriptions.find(error_code);

@@ -97,6 +97,7 @@ namespace chat2data
         GATEWAY_USER_RPC_FAILED = 700,
         GATEWAY_NOT_IMPLEMENTED,
         GATEWAY_FILE_RPC_FAILED,
+        GATEWAY_DB_RPC_FAILED,
     };
 
     // 返回错误码对应的描述；未定义的错误码返回“未知错误”。

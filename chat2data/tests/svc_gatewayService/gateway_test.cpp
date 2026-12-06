@@ -2,6 +2,7 @@
 #include <brpc/controller.h>
 #include <brpc/server.h>
 
+#include "dbService.pb.h"
 #include "errorHandler.hpp"
 #include "fileService.pb.h"
 #include "userService.pb.h"
@@ -104,7 +105,7 @@ namespace
         }
 
         bool Start(int port, const std::string &user_service = "userService",
-                   const std::string &file_service = "fileService")
+                   const std::string &file_service = "fileService", const std::string &db_service = "dbService")
         {
             if (_log_fd < 0)
                 return false;
@@ -115,6 +116,7 @@ namespace
                 std::string("--etcd_address=") + kEtcdAddress,
                 "--user_service=" + user_service,
                 "--file_service=" + file_service,
+                "--db_service=" + db_service,
                 "--log_level=info"};
             std::vector<char *> argv;
             for (auto &arg : args)
@@ -258,31 +260,19 @@ namespace
         EXPECT_LE(body["timestamp"].asInt64(), after + 1);
     }
 
-    TEST_F(GatewayHttpTest, UnimplementedFileDatabaseAndAiRoutesHavePlaceholders)
+    TEST_F(GatewayHttpTest, UnimplementedFileAndAiRoutesHavePlaceholders)
     {
-        // 占位路由应明确返回未接通状态，并关联 JSON 或查询参数中的请求 ID。
-        struct Route
-        {
-            const char *method;
-            const char *path;
-        };
-        const Route routes[] = {
-            {"POST", "/api/file/chat/map"}, {"POST", "/api/db/connect"}, {"GET", "/api/db/tables"},
-            {"POST", "/api/db/disconnect"}, {"POST", "/api/db/table/data"}, {"POST", "/api/db/connection/status"},
-            {"POST", "/api/ai/models"}, {"POST", "/api/ai/session/create"}, {"POST", "/api/ai/chatSessionLists"},
-            {"POST", "/api/ai/history"}, {"POST", "/api/ai/delete"}, {"POST", "/api/ai/sendStreamMessage"}};
+        // 占位路由通过公共响应回传 JSON 中的请求 ID。
+        const char *routes[] = {
+            "/api/file/chat/map", "/api/ai/models", "/api/ai/session/create", "/api/ai/chatSessionLists",
+            "/api/ai/history", "/api/ai/delete", "/api/ai/sendStreamMessage"};
         httplib::Client client("127.0.0.1", _port);
         client.set_connection_timeout(1, 0);
         client.set_read_timeout(2, 0);
-        for (const auto &route : routes)
+        for (const auto *path : routes)
         {
-            SCOPED_TRACE(std::string(route.method) + " " + route.path);
-            const std::string method(route.method);
-            const std::string path(route.path);
-            const auto query_path = path + "?requestId=placeholder-query";
-            const bool is_json = method == "POST";
-            const auto response = is_json ? client.Post(path, R"({"requestId":"placeholder-json"})", "application/json")
-                                          : client.Get(query_path);
+            SCOPED_TRACE(path);
+            const auto response = client.Post(path, R"({"requestId":"placeholder-json"})", "application/json");
             ASSERT_TRUE(response);
             EXPECT_EQ(response->status, 501);
             EXPECT_EQ(response->get_header_value("Content-Type"), "application/json; charset=utf-8");
@@ -290,7 +280,7 @@ namespace
             Json::CharReaderBuilder reader;
             std::istringstream input(response->body);
             ASSERT_TRUE(Json::parseFromStream(reader, input, &body, nullptr));
-            EXPECT_EQ(body["requestId"].asString(), is_json ? "placeholder-json" : "placeholder-query");
+            EXPECT_EQ(body["requestId"].asString(), "placeholder-json");
             EXPECT_EQ(body["errorCode"].asInt(), 701);
             EXPECT_EQ(body["errorMsg"].asString(), "后端接口暂未接通");
             EXPECT_FALSE(body.isMember("result"));
@@ -425,24 +415,24 @@ namespace
     };
 
     using chat2data::ErrorCode;
-    constexpr char kFileSession[] = "file-test-session";
-    constexpr char kFileUser[] = "file-test-user";
+    constexpr char kTestSession[] = "file-test-session";
+    constexpr char kTestUser[] = "file-test-user";
     constexpr char kWorkbookId[] = "0123456789abcdef0123456789abcdef";
     constexpr char kSQLiteId[] = "fedcba9876543210fedcba9876543210";
     const std::string kWorkbookBytes("workbook\0data", 13);
 
-    // 固定登录会话，供文件 RPC 核对网关转发的用户身份。
-    class FileTestUserService final : public chat2Data::UserService
+    // 固定登录会话，供下游 RPC 核对网关转发的用户身份。
+    class TestUserService final : public chat2Data::UserService
     {
         void IsSessionValid(google::protobuf::RpcController *, const chat2Data::IsSessionValidRequest *request,
                             chat2Data::IsSessionValidResponse *response, google::protobuf::Closure *done) override
         {
             brpc::ClosureGuard guard(done);
             response->set_request_id(request->request_id());
-            if (request->session_id() == kFileSession)
+            if (request->session_id() == kTestSession)
             {
                 response->set_valid(true);
-                response->set_user_id(kFileUser);
+                response->set_user_id(kTestUser);
             }
         }
     };
@@ -452,8 +442,8 @@ namespace
         template <typename Request, typename Response>
         static void CheckIdentity(const Request &request, Response &response)
         {
-            EXPECT_EQ(request.session_id(), kFileSession);
-            EXPECT_EQ(request.user_id(), kFileUser);
+            EXPECT_EQ(request.session_id(), kTestSession);
+            EXPECT_EQ(request.user_id(), kTestUser);
             response.set_request_id(request.request_id());
         }
 
@@ -517,7 +507,7 @@ namespace
         }
     };
 
-    void ExpectFileReply(const httplib::Result &response, const char *request_id, ErrorCode code, int status,
+    void ExpectJsonReply(const httplib::Result &response, const char *request_id, ErrorCode code, int status,
                          Json::Value &body)
     {
         ASSERT_TRUE(response);
@@ -533,7 +523,7 @@ namespace
     TEST(GatewayFileTest, RelaysBinaryUploadPreviewAndDelete)
     {
         // 为真实网关进程发布独立的用户和文件 RPC 节点。
-        FileTestUserService user;
+        TestUserService user;
         FileTestService files;
         brpc::Server rpc;
         ASSERT_EQ(rpc.AddService(&user, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
@@ -567,23 +557,23 @@ namespace
         httplib::Client client("127.0.0.1", port);
         client.set_connection_timeout(1, 0);
         client.set_read_timeout(5, 0);
-        const std::string session_query = std::string("&sessionId=") + kFileSession;
+        const std::string session_query = std::string("&sessionId=") + kTestSession;
         const auto upload_path = "/api/file/upload?requestId=upload" + session_query + "&fileId=" + kWorkbookId;
         Json::Value body;
-        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(client.Post(upload_path, kWorkbookBytes, "application/octet-stream"),
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(client.Post(upload_path, kWorkbookBytes, "application/octet-stream"),
                                                "upload", ErrorCode::SUCCESS, 200, body));
         EXPECT_EQ(body["result"]["fileId"].asString(), kWorkbookId);
 
         Json::Value preview(Json::objectValue);
         preview["requestId"] = "preview-first";
-        preview["sessionId"] = kFileSession;
+        preview["sessionId"] = kTestSession;
         preview["fileId"] = kWorkbookId;
         auto post_preview = [&]
         {
             return client.Post("/api/file/preview", Json::writeString(Json::StreamWriterBuilder{}, preview),
                                "application/json");
         };
-        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(post_preview(), "preview-first", ErrorCode::SUCCESS, 200, body));
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post_preview(), "preview-first", ErrorCode::SUCCESS, 200, body));
         EXPECT_EQ(body["result"]["excelData"]["sheets"][0]["currentPage"].asInt(), 1);
         EXPECT_EQ(body["result"]["excelData"]["sheets"][0]["data"][0][0].asString(), "键盘");
 
@@ -591,7 +581,7 @@ namespace
         preview["sheetName"] = "销售";
         preview["page"] = 2;
         preview["pageSize"] = 1;
-        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(post_preview(), "preview-next", ErrorCode::SUCCESS, 200, body));
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post_preview(), "preview-next", ErrorCode::SUCCESS, 200, body));
         const auto &result = body["result"];
         EXPECT_EQ(result["fileName"].asString(), "报表.xlsx");
         EXPECT_EQ(result["fileExt"].asString(), "xlsx");
@@ -610,16 +600,226 @@ namespace
 
         preview["requestId"] = "expired";
         preview["sessionId"] = "expired-session";
-        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(post_preview(), "expired", ErrorCode::USER_SESSION_NOT_FOUND, 401, body));
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post_preview(), "expired", ErrorCode::USER_SESSION_NOT_FOUND, 401, body));
 
         // 占用时透传文件服务的提示，解除占用后删除只返回公共字段。
         const auto delete_path = std::string("/api/file/") + kSQLiteId + "?requestId=";
-        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(client.Delete(delete_path + "delete-in-use" + session_query),
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(client.Delete(delete_path + "delete-in-use" + session_query),
                                                "delete-in-use", ErrorCode::FILE_SQLITE_IN_USE, 200, body));
         EXPECT_EQ(body["errorMsg"].asString(), "请先断开 SQLite 连接再删除文件");
-        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(client.Delete(delete_path + "delete" + session_query),
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(client.Delete(delete_path + "delete" + session_query),
                                                "delete", ErrorCode::SUCCESS, 200, body));
         EXPECT_FALSE(body.isMember("result"));
+    }
+
+    constexpr char kDbConnection[] = "test-db-connection";
+
+    // 按数据库接口返回固定数据，核对网关写入的身份和业务字段。
+    class DatabaseTestService final : public chat2Data::DatabaseService
+    {
+        template <typename Request, typename Response>
+        static void SetReply(const Request &request, Response &response)
+        {
+            EXPECT_EQ(request.user_id(), kTestUser);
+            EXPECT_EQ(request.session_id(), kTestSession);
+            response.set_request_id(request.request_id());
+        }
+
+        void ConnectDatabase(google::protobuf::RpcController *, const chat2Data::ConnectDatabaseRequest *request,
+                             chat2Data::ConnectDatabaseResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            SetReply(*request, *response);
+            const auto &database = request->database();
+            if (request->request_id() == "connect-mysql")
+            {
+                EXPECT_EQ(database.type(), chat2Data::DATABASE_TYPE_MYSQL);
+                EXPECT_TRUE(database.has_mysql_config());
+                const auto &mysql = database.mysql_config();
+                EXPECT_EQ(mysql.host(), "dev-mysql");
+                EXPECT_EQ(mysql.port(), 3306U);
+                EXPECT_EQ(mysql.name(), "reporting");
+                EXPECT_EQ(mysql.username(), "report-reader");
+                EXPECT_TRUE(mysql.password().empty());
+                EXPECT_EQ(mysql.charset(), "utf8mb4");
+            }
+            else
+            {
+                EXPECT_EQ(database.type(), chat2Data::DATABASE_TYPE_SQLITE);
+                EXPECT_TRUE(database.has_sqlite_config());
+                EXPECT_EQ(database.sqlite_config().file_id(), kSQLiteId);
+                EXPECT_FALSE(database.sqlite_config().readonly());
+            }
+            response->mutable_result()->set_connection_id(kDbConnection);
+        }
+
+        void ListTables(google::protobuf::RpcController *, const chat2Data::ListTablesRequest *request,
+                        chat2Data::ListTablesResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            SetReply(*request, *response);
+            EXPECT_EQ(request->connection_id(), kDbConnection);
+            if (request->request_id() == "tables-closed")
+            {
+                response->set_error_code(static_cast<int>(ErrorCode::DB_CONNECTION_UNAVAILABLE));
+                response->set_error_msg("连接已断开");
+                return;
+            }
+            auto *result = response->mutable_result();
+            if (request->request_id() == "tables")
+                result->add_table_list("sales");
+        }
+
+        void GetTableData(google::protobuf::RpcController *, const chat2Data::GetTableDataRequest *request,
+                          chat2Data::GetTableDataResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            SetReply(*request, *response);
+            EXPECT_EQ(request->connection_id(), kDbConnection);
+            EXPECT_EQ(request->table_name(), "sales");
+            EXPECT_EQ(request->force_original(), request->request_id() == "original");
+            auto *result = response->mutable_result();
+            auto *column = result->mutable_table_schema()->add_column_info();
+            column->set_name("product");
+            column->set_type("TEXT");
+            result->mutable_table_data()->add_rows()->add_cells(request->force_original() ? "键盘" : "鼠标");
+        }
+
+        void GetConnTempTables(google::protobuf::RpcController *, const chat2Data::GetConnTempTablesRequest *request,
+                               chat2Data::GetConnTempTablesResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            SetReply(*request, *response);
+            EXPECT_EQ(request->connection_id(), kDbConnection);
+            auto *result = response->mutable_result();
+            if (request->request_id() == "status-modified")
+            {
+                result->add_temp_tables("sales");
+                result->set_has_modifications(true);
+            }
+        }
+
+        void DisconnectDatabase(google::protobuf::RpcController *, const chat2Data::DisconnectDatabaseRequest *request,
+                                chat2Data::DisconnectDatabaseResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            SetReply(*request, *response);
+            EXPECT_EQ(request->connection_id(), kDbConnection);
+        }
+    };
+
+    TEST(GatewayDatabaseTest, RelaysConnectionTableAndStatusRequests)
+    {
+        TestUserService user;
+        DatabaseTestService database;
+        brpc::Server rpc;
+        ASSERT_EQ(rpc.AddService(&user, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
+        ASSERT_EQ(rpc.AddService(&database, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
+        ASSERT_EQ(rpc.Start("127.0.0.1:0", nullptr), 0);
+        const auto endpoint = "127.0.0.1:" + std::to_string(rpc.listen_address().port);
+        const auto suffix = std::to_string(getpid());
+        const auto user_name = "gateway-db-user-" + suffix;
+        const auto db_name = "gateway-db-rpc-" + suffix;
+        etcd::Client etcd(kEtcdAddress);
+        etcd.set_grpc_timeout(2s);
+        const auto lease = etcd.leasegrant(120).get();
+        ASSERT_TRUE(lease.is_ok());
+        EtcdTestKey user_key(etcd, "/" + user_name + "/node", endpoint);
+        EtcdTestKey db_key(etcd, "/" + db_name + "/node", endpoint);
+        ASSERT_TRUE(user_key.Create(lease.value().lease()));
+
+        Socket socket;
+        ASSERT_TRUE(socket.Bind());
+        const int port = socket.Port();
+        ASSERT_GT(port, 0);
+        socket.Close();
+        GatewayProcess gateway;
+        ASSERT_TRUE(gateway.Start(port, user_name, "fileService", db_name));
+        ASSERT_TRUE(WaitForHealth(gateway, port)) << gateway.Logs();
+        ASSERT_TRUE(gateway.WaitForLog("服务上线 " + user_name + " " + endpoint, 12s)) << gateway.Logs();
+
+        httplib::Client client("127.0.0.1", port);
+        client.set_connection_timeout(1, 0);
+        client.set_read_timeout(5, 0);
+        Json::Value body;
+        auto post = [&](const char *route, const char *id, Json::Value fields, const char *session = kTestSession)
+        {
+            fields["requestId"] = id;
+            fields["sessionId"] = session;
+            return client.Post(route, Json::writeString(Json::StreamWriterBuilder{}, fields), "application/json");
+        };
+        const auto tables_query = std::string("&sessionId=") + kTestSession + "&connectionId=" + kDbConnection;
+        auto tables = [&](const char *id)
+        {
+            return client.Get("/api/db/tables?requestId=" + std::string(id) + tables_query);
+        };
+
+        // 用户鉴权通过后，网关在发现数据库节点前报告服务不可用。
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(tables("offline"), "offline", ErrorCode::GATEWAY_DB_RPC_FAILED, 503, body));
+        ASSERT_TRUE(db_key.Create(lease.value().lease()));
+        ASSERT_TRUE(gateway.WaitForLog("服务上线 " + db_name + " " + endpoint, 12s)) << gateway.Logs();
+
+        Json::Value fields;
+        auto &connection = fields["database"];
+        connection["type"] = "MySQL";
+        auto &mysql = connection["MySQL"];
+        mysql["host"] = "dev-mysql";
+        mysql["port"] = 3306;
+        mysql["name"] = "reporting";
+        mysql["username"] = "report-reader";
+        mysql["password"] = "";
+        mysql["charset"] = "utf8mb4";
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/db/connect", "connect-mysql", fields), "connect-mysql",
+                                                ErrorCode::SUCCESS, 200, body));
+        EXPECT_EQ(body["result"]["connectionId"].asString(), kDbConnection);
+        connection = Json::Value(Json::objectValue);
+        connection["type"] = "SQLite";
+        connection["SQLite"]["fileId"] = kSQLiteId;
+        connection["SQLite"]["readonly"] = false;
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/db/connect", "connect-sqlite", fields), "connect-sqlite",
+                                                ErrorCode::SUCCESS, 200, body));
+        EXPECT_EQ(body["result"]["connectionId"].asString(), kDbConnection);
+
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(tables("tables"), "tables", ErrorCode::SUCCESS, 200, body));
+        EXPECT_EQ(body["result"]["tableList"][0].asString(), "sales");
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(tables("empty-tables"), "empty-tables", ErrorCode::SUCCESS, 200, body));
+        EXPECT_EQ(body["result"]["tableList"], Json::Value(Json::arrayValue));
+
+        // 切换原表与备份时沿用同一个连接，状态字段始终位于响应顶层。
+        Json::Value query;
+        query["connectionId"] = kDbConnection;
+        query["tableName"] = "sales";
+        query["forceOriginal"] = true;
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/db/table/data", "original", query), "original",
+                                                ErrorCode::SUCCESS, 200, body));
+        EXPECT_EQ(body["result"]["tableData"]["rows"][0]["cells"][0].asString(), "键盘");
+        query["forceOriginal"] = false;
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/db/table/data", "backup", query), "backup",
+                                                ErrorCode::SUCCESS, 200, body));
+        EXPECT_EQ(body["result"]["tableSchema"]["columnInfo"][0]["name"].asString(), "product");
+        EXPECT_EQ(body["result"]["tableSchema"]["columnInfo"][0]["type"].asString(), "TEXT");
+        EXPECT_EQ(body["result"]["tableData"]["rows"][0]["cells"][0].asString(), "鼠标");
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/db/table/data", "expired", query, "expired-session"),
+                                                "expired", ErrorCode::USER_SESSION_NOT_FOUND, 401, body));
+
+        Json::Value identity;
+        identity["connectionId"] = kDbConnection;
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/db/connection/status", "status-empty", identity),
+                                                "status-empty", ErrorCode::SUCCESS, 200, body));
+        EXPECT_EQ(body["tempTables"], Json::Value(Json::arrayValue));
+        EXPECT_EQ(body["hasModifications"], Json::Value(false));
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/db/connection/status", "status-modified", identity),
+                                                "status-modified", ErrorCode::SUCCESS, 200, body));
+        EXPECT_EQ(body["tempTables"][0].asString(), "sales");
+        EXPECT_EQ(body["hasModifications"], Json::Value(true));
+        EXPECT_FALSE(body.isMember("result"));
+
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/db/disconnect", "disconnect", identity), "disconnect",
+                                                ErrorCode::SUCCESS, 200, body));
+        EXPECT_FALSE(body.isMember("result"));
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(tables("tables-closed"), "tables-closed",
+                                                ErrorCode::DB_CONNECTION_UNAVAILABLE, 200, body));
+        EXPECT_EQ(body["errorMsg"].asString(), "连接已断开");
     }
 
     TEST(GatewayDiscoveryTest, DiscoversExistingAndNewNodesAndTheirRemoval)

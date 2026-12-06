@@ -1,4 +1,5 @@
 #include "gatewayServiceImpl.hpp"
+#include "dbService.pb.h"
 #include "errorHandler.hpp"
 #include "fileService.pb.h"
 #include "userService.pb.h"
@@ -17,31 +18,44 @@
 
 DECLARE_string(user_service);
 DECLARE_string(file_service);
+DECLARE_string(db_service);
 DECLARE_int32(get_code_rpc_timeout_ms);
 
 namespace chat2data
 {
     namespace
     {
+        using chat2Data::DatabaseService_Stub;
         using chat2data::ErrorCode;
         using chat2Data::FileService_Stub;
         using chat2Data::UserService_Stub;
         using chat2data::Utils;
 
-        // 将 RPC 调用结果封装为 HTTP 响应，若 result 为空则不返回 result 字段
-        void Reply(httplib::Response &response, int status, const std::string &request_id, int code, const std::string &message, const Json::Value &result = {})
+        // 构造 HTTP JSON 响应的公共字段
+        Json::Value ReplyFields(const std::string &request_id, int code, const std::string &message)
         {
             Json::Value body(Json::objectValue);
             body["requestId"] = request_id;
             body["errorCode"] = code;
             body["errorMsg"] = message;
-            if (!result.isNull())
-                body["result"] = result;
+            return body;
+        }
 
+        void ReplyJson(httplib::Response &response, int status, const Json::Value &body)
+        {
             const auto json = BreezeUtil::JSON::serialize(body);
             response.status = json ? status : 500;
             if (json)
                 response.set_content(*json, "application/json; charset=utf-8");
+        }
+
+        // 将 RPC 业务结果放入公共 HTTP 响应，按接口约定添加 result。
+        void Reply(httplib::Response &response, int status, const std::string &request_id, int code, const std::string &message, const Json::Value &result = {})
+        {
+            auto body = ReplyFields(request_id, code, message);
+            if (!result.isNull())
+                body["result"] = result;
+            ReplyJson(response, status, body);
         }
 
         // 将错误码和错误信息封装为 HTTP 响应
@@ -80,7 +94,7 @@ namespace chat2data
             return false;
         }
 
-        // 由用户服务校验会话，跨服务转发时使用校验结果中的用户 ID。
+        // 由用户服务校验会话，跨服务转发时使用校验结果中的用户 ID
         bool AuthorizeUser(UserService_Stub &stub, const std::string &request_id, const std::string &session_id, httplib::Response &response, std::string *user_id = nullptr)
         {
             chat2Data::IsSessionValidRequest request;
@@ -111,6 +125,19 @@ namespace chat2data
                 *user_id = auth.user_id();
             }
             return true;
+        }
+
+        // 文件和数据库服务都使用用户服务确认的身份。
+        bool ReadAuthorizedUser(SvcChannels &channels, const std::string &request_id, const std::string &session_id, httplib::Response &response, std::string &user_id)
+        {
+            const auto channel = channels.getNode(FLAGS_user_service);
+            if (!channel)
+            {
+                ReplyError(response, 503, request_id, ErrorCode::GATEWAY_USER_RPC_FAILED);
+                return false;
+            }
+            UserService_Stub user(channel.get());
+            return AuthorizeUser(user, request_id, session_id, response, &user_id);
         }
 
         /**
@@ -176,17 +203,8 @@ namespace chat2data
                 ReplyError(http_response, 400, request_id, ErrorCode::FILE_INVALID_INPUT);
                 return false;
             }
-            // 获取用户服务信道，若不存在则返回 503 错误
-            const auto user_channel = channels.getNode(FLAGS_user_service);
-            if (!user_channel)
-            {
-                ReplyError(http_response, 503, request_id, ErrorCode::GATEWAY_USER_RPC_FAILED);
-                return false;
-            }
-            UserService_Stub user(user_channel.get());
             std::string user_id;
-            // 若会话无效则返回 401 错误
-            if (!AuthorizeUser(user, request_id, request.session_id(), http_response, &user_id))
+            if (!ReadAuthorizedUser(channels, request_id, request.session_id(), http_response, user_id))
                 return false;
             request.set_user_id(std::move(user_id));
             // 获取文件服务信道，若不存在则返回 503 错误
@@ -223,14 +241,151 @@ namespace chat2data
 
         // 转发文件 RPC 请求，并将成功结果转换为 JSON 返回给前端。
         template <typename Request, typename Response>
-        void ForwardFile(SvcChannels &channels, httplib::Response &response,
-                         Request &request, bool has_fields, FileMethod<Request, Response> method,
+        void ForwardFile(SvcChannels &channels, httplib::Response &response, Request &request, bool has_fields, FileMethod<Request, Response> method,
                          Json::Value (*make_result)(const Response &) = nullptr, std::string_view attachment = {})
         {
             Response result;
             brpc::Controller controller;
             if (CallFile(channels, response, request, has_fields, method, result, controller, attachment))
                 Reply(response, 200, request.request_id(), result.error_code(), result.error_msg(), make_result ? make_result(result) : Json::Value{});
+        }
+
+        template <typename Request, typename Response>
+        using DatabaseMethod = void (DatabaseService_Stub::*)(google::protobuf::RpcController *, const Request *, Response *, google::protobuf::Closure *);
+
+        // 使用鉴权得到的用户 ID 调用数据库节点。业务失败沿用数据库服务的错误响应
+        template <typename Request, typename Response>
+        bool CallDatabase(SvcChannels &channels, httplib::Response &response, Request &request, bool has_fields, DatabaseMethod<Request, Response> method, Response &result)
+        {
+            const auto &request_id = request.request_id();
+            if (request_id.empty() || request.session_id().empty() || !has_fields)
+            {
+                ReplyError(response, 400, request_id, ErrorCode::DB_INVALID_INPUT);
+                return false;
+            }
+
+            std::string user_id;
+            if (!ReadAuthorizedUser(channels, request_id, request.session_id(), response, user_id))
+                return false;
+            request.set_user_id(std::move(user_id));
+            const auto channel = channels.getNode(FLAGS_db_service);
+            if (!channel)
+            {
+                ReplyError(response, 503, request_id, ErrorCode::GATEWAY_DB_RPC_FAILED);
+                return false;
+            }
+
+            // 每个请求发出一次，建连和断连的重试由调用方决定。
+            brpc::Controller controller;
+            controller.set_max_retry(0);
+            DatabaseService_Stub database(channel.get());
+            (database.*method)(&controller, &request, &result, nullptr);
+            if (controller.Failed() || result.request_id() != request_id)
+            {
+                WRN("调用数据库 RPC 失败，请求 ID {}，RPC 错误码 {}", request_id, controller.ErrorCode());
+                ReplyError(response, 502, request_id, ErrorCode::GATEWAY_DB_RPC_FAILED);
+                return false;
+            }
+            if (result.error_code() != static_cast<int>(ErrorCode::SUCCESS))
+            {
+                Reply(response, 200, request_id, result.error_code(), result.error_msg());
+                return false;
+            }
+            return true;
+        }
+
+        template <typename Request, typename Response>
+        void ForwardDatabase(SvcChannels &channels, httplib::Response &response, Request &request, bool has_fields, DatabaseMethod<Request, Response> method, Json::Value (*make_result)(const Response &) = nullptr)
+        {
+            Response result;
+            if (CallDatabase(channels, response, request, has_fields, method, result))
+                Reply(response, 200, request.request_id(), result.error_code(), result.error_msg(), make_result ? make_result(result) : Json::Value{});
+        }
+
+        // 根据 HTTP 数据库类型填充对应的 proto 配置分支
+        bool ReadDatabaseConfig(const Json::Value &database, chat2Data::DatabaseConfig &result)
+        {
+            const auto type = Utils::ReadJsonString(database, "type");
+            if (type == "MySQL")
+            {
+                const auto &config = database["MySQL"];
+                if (!config.isObject() || !config["port"].isUInt() ||
+                    (config.isMember("password") && !config["password"].isString()) ||
+                    (config.isMember("charset") && !config["charset"].isString()))
+                    return false;
+
+                const auto port = config["port"].asUInt();
+                if (port == 0 || port > 65535)
+                    return false;
+
+                result.set_type(chat2Data::DATABASE_TYPE_MYSQL);
+                auto *mysql = result.mutable_mysql_config();
+                mysql->set_host(Utils::ReadJsonString(config, "host"));
+                mysql->set_port(port);
+                mysql->set_name(Utils::ReadJsonString(config, "name"));
+                mysql->set_username(Utils::ReadJsonString(config, "username"));
+                mysql->set_password(Utils::ReadJsonString(config, "password"));
+                mysql->set_charset(Utils::ReadJsonString(config, "charset"));
+                return !mysql->host().empty() && !mysql->name().empty() && !mysql->username().empty();
+            }
+            if (type == "SQLite")
+            {
+                const auto &config = database["SQLite"];
+                if (!config.isObject() || !config["readonly"].isBool())
+                    return false;
+
+                result.set_type(chat2Data::DATABASE_TYPE_SQLITE);
+                auto *sqlite = result.mutable_sqlite_config();
+                sqlite->set_file_id(Utils::ReadJsonString(config, "fileId"));
+                sqlite->set_readonly(config["readonly"].asBool());
+                return !sqlite->file_id().empty();
+            }
+            return false;
+        }
+
+        Json::Value StringArray(const google::protobuf::RepeatedPtrField<std::string> &strings)
+        {
+            Json::Value array(Json::arrayValue);
+            for (const auto &value : strings)
+                array.append(value);
+            return array;
+        }
+
+        Json::Value DatabaseConnectionResult(const chat2Data::ConnectDatabaseResponse &response)
+        {
+            Json::Value result(Json::objectValue);
+            result["connectionId"] = response.result().connection_id();
+            return result;
+        }
+
+        Json::Value DatabaseTablesResult(const chat2Data::ListTablesResponse &response)
+        {
+            Json::Value result(Json::objectValue);
+            result["tableList"] = StringArray(response.result().table_list());
+            return result;
+        }
+
+        // 按 HTTP 契约返回列名、列类型及当前页的字符串单元格。
+        Json::Value DatabaseTableDataResult(const chat2Data::GetTableDataResponse &response)
+        {
+            Json::Value result(Json::objectValue);
+            auto &columns = result["tableSchema"]["columnInfo"] = Json::Value(Json::arrayValue);
+            for (const auto &column : response.result().table_schema().column_info())
+            {
+                Json::Value item(Json::objectValue);
+                item["name"] = column.name();
+                item["type"] = column.type();
+                columns.append(std::move(item));
+            }
+
+            auto &rows = result["tableData"]["rows"] = Json::Value(Json::arrayValue);
+            for (const auto &row : response.result().table_data().rows())
+            {
+                Json::Value item(Json::objectValue);
+                item["cells"] = StringArray(row.cells());
+                rows.append(std::move(item));
+            }
+            return result;
         }
 
         // 将文件登记或上传成功后返回的文件 ID 封装为 JSON 对象。
@@ -683,27 +838,65 @@ namespace chat2data
 
     void GatewayServiceImpl::ConnectDatabase(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::ConnectDatabaseRequest rpc;
+        rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
+        rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
+        const bool has_config = ReadDatabaseConfig(body["database"], *rpc.mutable_database());
+        ForwardDatabase(*_channels, response, rpc, has_config, &DatabaseService_Stub::ConnectDatabase, DatabaseConnectionResult);
     }
 
     void GatewayServiceImpl::ListDatabaseTables(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        chat2Data::ListTablesRequest rpc;
+        rpc.set_request_id(request.get_param_value("requestId"));
+        rpc.set_session_id(request.get_param_value("sessionId"));
+        rpc.set_connection_id(request.get_param_value("connectionId"));
+        ForwardDatabase(*_channels, response, rpc, !rpc.connection_id().empty(), &DatabaseService_Stub::ListTables, DatabaseTablesResult);
     }
 
     void GatewayServiceImpl::DisconnectDatabase(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::DisconnectDatabaseRequest rpc;
+        rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
+        rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
+        rpc.set_connection_id(Utils::ReadJsonString(body, "connectionId"));
+        ForwardDatabase(*_channels, response, rpc, !rpc.connection_id().empty(), &DatabaseService_Stub::DisconnectDatabase);
     }
 
     void GatewayServiceImpl::GetTableData(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::GetTableDataRequest rpc;
+        rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
+        rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
+        rpc.set_connection_id(Utils::ReadJsonString(body, "connectionId"));
+        rpc.set_table_name(Utils::ReadJsonString(body, "tableName"));
+        const auto &force_original = body["forceOriginal"];
+        const bool has_fields = !rpc.connection_id().empty() && !rpc.table_name().empty() && force_original.isBool();
+        // false 交给数据库服务决定是否读取备份，为true则强制读取原始数据
+        if (has_fields)
+            rpc.set_force_original(force_original.asBool());
+        ForwardDatabase(*_channels, response, rpc, has_fields, &DatabaseService_Stub::GetTableData, DatabaseTableDataResult);
     }
 
     void GatewayServiceImpl::GetConnectionStatus(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::GetConnTempTablesRequest rpc; // 获取当前连接的临时表列表和修改状态
+        rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
+        rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
+        rpc.set_connection_id(Utils::ReadJsonString(body, "connectionId"));
+        chat2Data::GetConnTempTablesResponse result;
+        if (!CallDatabase(*_channels, response, rpc, !rpc.connection_id().empty(), &DatabaseService_Stub::GetConnTempTables, result))
+            return;
+
+        // 前端直接从顶层读取备份状态，空列表也保留数组类型
+        auto reply = ReplyFields(rpc.request_id(), result.error_code(), result.error_msg());
+        reply["tempTables"] = StringArray(result.result().temp_tables());
+        reply["hasModifications"] = result.result().has_modifications();
+        ReplyJson(response, 200, reply);
     }
 
     void GatewayServiceImpl::GetModels(const httplib::Request &request, httplib::Response &response)
