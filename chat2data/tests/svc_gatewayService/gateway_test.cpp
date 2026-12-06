@@ -1,3 +1,11 @@
+#include <brpc/closure_guard.h>
+#include <brpc/controller.h>
+#include <brpc/server.h>
+
+#include "errorHandler.hpp"
+#include "fileService.pb.h"
+#include "userService.pb.h"
+
 #include <etcd/Client.hpp>
 #include <gtest/gtest.h>
 #include <httplib.h>
@@ -95,7 +103,8 @@ namespace
                 close(_log_fd);
         }
 
-        bool Start(int port, const std::string &user_service = "userService")
+        bool Start(int port, const std::string &user_service = "userService",
+                   const std::string &file_service = "fileService")
         {
             if (_log_fd < 0)
                 return false;
@@ -105,6 +114,7 @@ namespace
                 "--gateway_port=" + std::to_string(port),
                 std::string("--etcd_address=") + kEtcdAddress,
                 "--user_service=" + user_service,
+                "--file_service=" + file_service,
                 "--log_level=info"};
             std::vector<char *> argv;
             for (auto &arg : args)
@@ -257,7 +267,10 @@ namespace
             const char *path;
         };
         const Route routes[] = {
-            {"POST", "/api/file/upload"}, {"DELETE", "/api/file/test-file"}, {"POST", "/api/file/preview"}, {"POST", "/api/file/chat/map"}, {"POST", "/api/db/connect"}, {"GET", "/api/db/tables"}, {"POST", "/api/db/disconnect"}, {"POST", "/api/db/table/data"}, {"POST", "/api/db/connection/status"}, {"POST", "/api/ai/models"}, {"POST", "/api/ai/session/create"}, {"POST", "/api/ai/chatSessionLists"}, {"POST", "/api/ai/history"}, {"POST", "/api/ai/delete"}, {"POST", "/api/ai/sendStreamMessage"}};
+            {"POST", "/api/file/chat/map"}, {"POST", "/api/db/connect"}, {"GET", "/api/db/tables"},
+            {"POST", "/api/db/disconnect"}, {"POST", "/api/db/table/data"}, {"POST", "/api/db/connection/status"},
+            {"POST", "/api/ai/models"}, {"POST", "/api/ai/session/create"}, {"POST", "/api/ai/chatSessionLists"},
+            {"POST", "/api/ai/history"}, {"POST", "/api/ai/delete"}, {"POST", "/api/ai/sendStreamMessage"}};
         httplib::Client client("127.0.0.1", _port);
         client.set_connection_timeout(1, 0);
         client.set_read_timeout(2, 0);
@@ -267,12 +280,9 @@ namespace
             const std::string method(route.method);
             const std::string path(route.path);
             const auto query_path = path + "?requestId=placeholder-query";
-            const bool is_upload = path == "/api/file/upload";
-            const bool is_json = method == "POST" && !is_upload;
-            const auto response = is_json              ? client.Post(path, R"({"requestId":"placeholder-json"})", "application/json")
-                                  : is_upload          ? client.Post(query_path, "file data", "application/octet-stream")
-                                  : method == "DELETE" ? client.Delete(query_path)
-                                                       : client.Get(query_path);
+            const bool is_json = method == "POST";
+            const auto response = is_json ? client.Post(path, R"({"requestId":"placeholder-json"})", "application/json")
+                                          : client.Get(query_path);
             ASSERT_TRUE(response);
             EXPECT_EQ(response->status, 501);
             EXPECT_EQ(response->get_header_value("Content-Type"), "application/json; charset=utf-8");
@@ -413,6 +423,204 @@ namespace
         std::string _value;
         bool _created{false};
     };
+
+    using chat2data::ErrorCode;
+    constexpr char kFileSession[] = "file-test-session";
+    constexpr char kFileUser[] = "file-test-user";
+    constexpr char kWorkbookId[] = "0123456789abcdef0123456789abcdef";
+    constexpr char kSQLiteId[] = "fedcba9876543210fedcba9876543210";
+    const std::string kWorkbookBytes("workbook\0data", 13);
+
+    // 固定登录会话，供文件 RPC 核对网关转发的用户身份。
+    class FileTestUserService final : public chat2Data::UserService
+    {
+        void IsSessionValid(google::protobuf::RpcController *, const chat2Data::IsSessionValidRequest *request,
+                            chat2Data::IsSessionValidResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            response->set_request_id(request->request_id());
+            if (request->session_id() == kFileSession)
+            {
+                response->set_valid(true);
+                response->set_user_id(kFileUser);
+            }
+        }
+    };
+
+    class FileTestService final : public chat2Data::FileService
+    {
+        template <typename Request, typename Response>
+        static void CheckIdentity(const Request &request, Response &response)
+        {
+            EXPECT_EQ(request.session_id(), kFileSession);
+            EXPECT_EQ(request.user_id(), kFileUser);
+            response.set_request_id(request.request_id());
+        }
+
+        void UploadFile(google::protobuf::RpcController *controller, const chat2Data::UploadFileRequest *request,
+                        chat2Data::UploadFileResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            CheckIdentity(*request, *response);
+            EXPECT_EQ(request->file_id(), kWorkbookId);
+            EXPECT_EQ(static_cast<brpc::Controller *>(controller)->request_attachment().to_string(), kWorkbookBytes);
+            response->mutable_result()->set_file_id(request->file_id());
+        }
+
+        void PreviewExcel(google::protobuf::RpcController *, const chat2Data::PreviewExcelRequest *request,
+                          chat2Data::PreviewExcelResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            CheckIdentity(*request, *response);
+            EXPECT_EQ(request->file_id(), kWorkbookId);
+            const bool first_page = request->request_id() == "preview-first";
+            EXPECT_EQ(request->sheet_name(), first_page ? "" : "销售");
+            EXPECT_EQ(request->page_number(), first_page ? 0 : 2);
+            EXPECT_EQ(request->page_size(), first_page ? 0 : 1);
+
+            auto *result = response->mutable_result();
+            result->set_file_id(request->file_id());
+            result->set_file_name("报表.xlsx");
+            result->set_file_size(kWorkbookBytes.size());
+            result->set_file_ext("xlsx");
+            auto *sheet = result->mutable_excel_data()->add_sheets();
+            sheet->set_name("销售");
+            sheet->set_total_rows(2);
+            sheet->set_col_count(2);
+            sheet->set_current_page(first_page ? 1 : 2);
+            sheet->set_total_pages(first_page ? 1 : 2);
+            sheet->set_page_size(first_page ? 50 : 1);
+            sheet->add_columns("商品");
+            sheet->add_columns("备注");
+            if (first_page)
+            {
+                auto *row = sheet->add_data();
+                row->add_cells("键盘");
+                row->add_cells("现货");
+            }
+            auto *row = sheet->add_data();
+            row->add_cells("鼠标");
+            row->add_cells("");
+        }
+
+        void DeleteFile(google::protobuf::RpcController *, const chat2Data::DeleteFileRequest *request,
+                        chat2Data::DeleteFileResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            CheckIdentity(*request, *response);
+            EXPECT_EQ(request->file_id(), kSQLiteId);
+            if (request->request_id() == "delete-in-use")
+            {
+                response->set_error_code(static_cast<int>(ErrorCode::FILE_SQLITE_IN_USE));
+                response->set_error_msg("请先断开 SQLite 连接再删除文件");
+            }
+        }
+    };
+
+    void ExpectFileReply(const httplib::Result &response, const char *request_id, ErrorCode code, int status,
+                         Json::Value &body)
+    {
+        ASSERT_TRUE(response);
+        EXPECT_EQ(response->status, status);
+        EXPECT_EQ(response->get_header_value("Content-Type"), "application/json; charset=utf-8");
+        Json::CharReaderBuilder reader;
+        std::istringstream input(response->body);
+        ASSERT_TRUE(Json::parseFromStream(reader, input, &body, nullptr)) << response->body;
+        EXPECT_EQ(body["requestId"].asString(), request_id);
+        EXPECT_EQ(body["errorCode"].asInt(), static_cast<int>(code));
+    }
+
+    TEST(GatewayFileTest, RelaysBinaryUploadPreviewAndDelete)
+    {
+        // 为真实网关进程发布独立的用户和文件 RPC 节点。
+        FileTestUserService user;
+        FileTestService files;
+        brpc::Server rpc;
+        ASSERT_EQ(rpc.AddService(&user, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
+        ASSERT_EQ(rpc.AddService(&files, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
+        ASSERT_EQ(rpc.Start("127.0.0.1:0", nullptr), 0);
+        const auto endpoint = "127.0.0.1:" + std::to_string(rpc.listen_address().port);
+        const auto suffix = std::to_string(getpid());
+        const auto user_name = "gateway-file-user-" + suffix;
+        const auto file_name = "gateway-file-rpc-" + suffix;
+        etcd::Client etcd(kEtcdAddress);
+        etcd.set_grpc_timeout(2s);
+        const auto lease = etcd.leasegrant(120).get();
+        ASSERT_TRUE(lease.is_ok());
+        EtcdTestKey user_key(etcd, "/" + user_name + "/node", endpoint);
+        EtcdTestKey file_key(etcd, "/" + file_name + "/node", endpoint);
+        ASSERT_TRUE(user_key.Create(lease.value().lease()));
+        ASSERT_TRUE(file_key.Create(lease.value().lease()));
+
+        Socket socket;
+        ASSERT_TRUE(socket.Bind());
+        const int port = socket.Port();
+        ASSERT_GT(port, 0);
+        socket.Close();
+        GatewayProcess gateway;
+        ASSERT_TRUE(gateway.Start(port, user_name, file_name));
+        ASSERT_TRUE(WaitForHealth(gateway, port)) << gateway.Logs();
+        ASSERT_TRUE(gateway.WaitForLog("服务上线 " + user_name + " " + endpoint, 12s)) << gateway.Logs();
+        ASSERT_TRUE(gateway.WaitForLog("服务上线 " + file_name + " " + endpoint, 12s)) << gateway.Logs();
+
+        // 上传保留二进制附件，预览覆盖默认页和指定工作表的下一页。
+        httplib::Client client("127.0.0.1", port);
+        client.set_connection_timeout(1, 0);
+        client.set_read_timeout(5, 0);
+        const std::string session_query = std::string("&sessionId=") + kFileSession;
+        const auto upload_path = "/api/file/upload?requestId=upload" + session_query + "&fileId=" + kWorkbookId;
+        Json::Value body;
+        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(client.Post(upload_path, kWorkbookBytes, "application/octet-stream"),
+                                               "upload", ErrorCode::SUCCESS, 200, body));
+        EXPECT_EQ(body["result"]["fileId"].asString(), kWorkbookId);
+
+        Json::Value preview(Json::objectValue);
+        preview["requestId"] = "preview-first";
+        preview["sessionId"] = kFileSession;
+        preview["fileId"] = kWorkbookId;
+        auto post_preview = [&]
+        {
+            return client.Post("/api/file/preview", Json::writeString(Json::StreamWriterBuilder{}, preview),
+                               "application/json");
+        };
+        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(post_preview(), "preview-first", ErrorCode::SUCCESS, 200, body));
+        EXPECT_EQ(body["result"]["excelData"]["sheets"][0]["currentPage"].asInt(), 1);
+        EXPECT_EQ(body["result"]["excelData"]["sheets"][0]["data"][0][0].asString(), "键盘");
+
+        preview["requestId"] = "preview-next";
+        preview["sheetName"] = "销售";
+        preview["page"] = 2;
+        preview["pageSize"] = 1;
+        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(post_preview(), "preview-next", ErrorCode::SUCCESS, 200, body));
+        const auto &result = body["result"];
+        EXPECT_EQ(result["fileName"].asString(), "报表.xlsx");
+        EXPECT_EQ(result["fileExt"].asString(), "xlsx");
+        EXPECT_EQ(result["fileSize"].asUInt64(), kWorkbookBytes.size());
+        const auto &sheet = result["excelData"]["sheets"][0];
+        EXPECT_EQ(sheet["name"].asString(), "销售");
+        EXPECT_EQ(sheet["totalRows"].asInt(), 2);
+        EXPECT_EQ(sheet["colCount"].asInt(), 2);
+        EXPECT_EQ(sheet["currentPage"].asInt(), 2);
+        EXPECT_EQ(sheet["totalPages"].asInt(), 2);
+        EXPECT_EQ(sheet["pageSize"].asInt(), 1);
+        EXPECT_EQ(sheet["columns"][0].asString(), "商品");
+        ASSERT_EQ(sheet["data"].size(), 1U);
+        EXPECT_EQ(sheet["data"][0][0].asString(), "鼠标");
+        EXPECT_EQ(sheet["data"][0][1].asString(), "");
+
+        preview["requestId"] = "expired";
+        preview["sessionId"] = "expired-session";
+        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(post_preview(), "expired", ErrorCode::USER_SESSION_NOT_FOUND, 401, body));
+
+        // 占用时透传文件服务的提示，解除占用后删除只返回公共字段。
+        const auto delete_path = std::string("/api/file/") + kSQLiteId + "?requestId=";
+        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(client.Delete(delete_path + "delete-in-use" + session_query),
+                                               "delete-in-use", ErrorCode::FILE_SQLITE_IN_USE, 200, body));
+        EXPECT_EQ(body["errorMsg"].asString(), "请先断开 SQLite 连接再删除文件");
+        ASSERT_NO_FATAL_FAILURE(ExpectFileReply(client.Delete(delete_path + "delete" + session_query),
+                                               "delete", ErrorCode::SUCCESS, 200, body));
+        EXPECT_FALSE(body.isMember("result"));
+    }
 
     TEST(GatewayDiscoveryTest, DiscoversExistingAndNewNodesAndTheirRemoval)
     {

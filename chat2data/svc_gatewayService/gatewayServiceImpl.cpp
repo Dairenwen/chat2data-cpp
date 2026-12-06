@@ -200,6 +200,7 @@ namespace chat2data
             FileService_Stub files(file_channel.get());
             // 上传等写操作由调用方决定重试，网关不进行重试
             controller.set_max_retry(0);
+            // 若附件不为空，则将 HTTP 请求体作为 brpc 附件传给文件服务
             if (!attachment.empty() && controller.request_attachment().append(attachment.data(), attachment.size()) != 0)
             {
                 ReplyError(http_response, 500, request_id, ErrorCode::GATEWAY_FILE_RPC_FAILED);
@@ -222,12 +223,14 @@ namespace chat2data
 
         // 转发文件 RPC 请求，并将成功结果转换为 JSON 返回给前端。
         template <typename Request, typename Response>
-        void ForwardFile(SvcChannels &channels, httplib::Response &response, Request &request, bool has_fields, FileMethod<Request, Response> method, Json::Value (*make_result)(const Response &), std::string_view attachment = {})
+        void ForwardFile(SvcChannels &channels, httplib::Response &response,
+                         Request &request, bool has_fields, FileMethod<Request, Response> method,
+                         Json::Value (*make_result)(const Response &) = nullptr, std::string_view attachment = {})
         {
             Response result;
             brpc::Controller controller;
             if (CallFile(channels, response, request, has_fields, method, result, controller, attachment))
-                Reply(response, 200, request.request_id(), result.error_code(), result.error_msg(), make_result(result));
+                Reply(response, 200, request.request_id(), result.error_code(), result.error_msg(), make_result ? make_result(result) : Json::Value{});
         }
 
         // 将文件登记或上传成功后返回的文件 ID 封装为 JSON 对象。
@@ -237,6 +240,24 @@ namespace chat2data
             Json::Value data(Json::objectValue);
             data["fileId"] = response.result().file_id();
             return data;
+        }
+
+        // Excel 和 SQLite 上传共用附件限制，将 HTTP 原件字节直接交给文件 RPC。
+        template <typename Request, typename Response>
+        void ForwardFileUpload(SvcChannels &channels, const httplib::Request &request, httplib::Response &response, Request &rpc, bool has_file, FileMethod<Request, Response> method)
+        {
+            constexpr std::size_t kMaxAttachmentSize = 10 * 1024 * 1024; // 设置最大大小为10MB；
+            if (request.body.size() > kMaxAttachmentSize)
+            {
+                ReplyError(response, 413, rpc.request_id(), ErrorCode::FILE_INVALID_INPUT);
+                return;
+            }
+
+            const auto content_type = request.get_header_value("Content-Type");
+            const auto mime = std::string_view(content_type).substr(0, content_type.find(';'));
+            // 若有文件上传，则将 HTTP 请求体作为 brpc 附件传给文件服务
+            const bool has_fields = has_file && !request.body.empty() && Utils::ToAsciiLower(Utils::TrimAsciiWhitespace(mime)) == "application/octet-stream";
+            ForwardFile(channels, response, rpc, has_fields, method, FileIdResult<Response>, request.body);
         }
 
         // 将文件 ID、名称、大小和上传时间转换为详情与列表共用的 JSON 字段。
@@ -266,6 +287,52 @@ namespace chat2data
             auto &list = data["fileList"] = Json::Value(Json::arrayValue);
             for (const auto &file : response.result().file_list())
                 list.append(FileFields(file));
+            return data;
+        }
+
+        // 保留工作表和单元格顺序，按前端约定将每行 cells 展开为字符串数组。
+        Json::Value ExcelPreviewResult(const chat2Data::PreviewExcelResponse &response)
+        {
+            // 1. 读取 RPC 返回的预览结果，并创建 JSON 根对象。
+            const auto &result = response.result();
+            Json::Value data(Json::objectValue);
+
+            // 2. 写入文件基本信息，供前端展示文件详情
+            data["fileId"] = result.file_id();
+            data["fileName"] = result.file_name();
+            data["fileSize"] = Json::Int64(result.file_size());
+            data["fileExt"] = result.file_ext();
+
+            // 3. 初始化工作表数组，按 RPC 返回顺序逐张转换
+            auto &sheets = data["excelData"]["sheets"] = Json::Value(Json::arrayValue);
+            for (const auto &sheet : result.excel_data().sheets())
+            {
+                Json::Value item(Json::objectValue);
+
+                // 4. 写入当前工作表的分页信息和列名
+                item["name"] = sheet.name();
+                item["totalRows"] = Json::Int64(sheet.total_rows());
+                item["colCount"] = sheet.col_count();
+                item["currentPage"] = sheet.current_page();
+                item["totalPages"] = Json::Int64(sheet.total_pages());
+                item["pageSize"] = sheet.page_size();
+
+                auto &columns = item["columns"] = Json::Value(Json::arrayValue);
+                for (const auto &column : sheet.columns())
+                    columns.append(column);
+
+                // 5. 将每行单元格展开为数组，完成当前工作表后追加到结果中。
+                auto &rows = item["data"] = Json::Value(Json::arrayValue);
+                for (const auto &row : sheet.data())
+                {
+                    Json::Value cells(Json::arrayValue);
+                    // 追加每行的单元格内容，保持顺序
+                    for (const auto &cell : row.cells())
+                        cells.append(cell);
+                    rows.append(std::move(cells)); // 追加当前行到工作表数据
+                }
+                sheets.append(std::move(item)); // 追加当前工作表到结果数组
+            }
             return data;
         }
 
@@ -362,7 +429,7 @@ namespace chat2data
                     { UploadFile(request, response); });
         server.Get("/api/file/download", [this](const httplib::Request &request, httplib::Response &response)
                    { DownloadFile(request, response); });
-        server.Delete(R"(/api/file/[^/]+)", [this](const httplib::Request &request, httplib::Response &response)
+        server.Delete(R"(/api/file/([^/]+))", [this](const httplib::Request &request, httplib::Response &response)
                       { DeleteFile(request, response); });
         server.Post("/api/file/preview", [this](const httplib::Request &request, httplib::Response &response)
                     { PreviewExcel(request, response); });
@@ -530,7 +597,12 @@ namespace chat2data
 
     void GatewayServiceImpl::UploadFile(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        chat2Data::UploadFileRequest rpc;
+        rpc.set_request_id(request.get_param_value("requestId"));
+        rpc.set_session_id(request.get_param_value("sessionId"));
+        // 沿用登记返回的文件 ID，附件随本次请求交给文件服务完成入库。
+        rpc.set_file_id(request.get_param_value("fileId"));
+        ForwardFileUpload(*_channels, request, response, rpc, !rpc.file_id().empty(), &FileService_Stub::UploadFile);
     }
 
     void GatewayServiceImpl::DownloadFile(const httplib::Request &request, httplib::Response &response)
@@ -556,12 +628,34 @@ namespace chat2data
 
     void GatewayServiceImpl::DeleteFile(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        chat2Data::DeleteFileRequest rpc;
+        rpc.set_request_id(request.get_param_value("requestId"));
+        rpc.set_session_id(request.get_param_value("sessionId"));
+        // 路由捕获路径中的业务文件 ID，资源清理及占用判断交给文件服务。
+        rpc.set_file_id(request.matches[1].str());
+        ForwardFile(*_channels, response, rpc, true, &FileService_Stub::DeleteFile);
     }
 
     void GatewayServiceImpl::PreviewExcel(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::PreviewExcelRequest rpc;
+        rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
+        rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
+        rpc.set_file_id(Utils::ReadJsonString(body, "fileId"));
+
+        // 判断请求体中是否包含有效的 sheetName、page 和 pageSize 字段，如果有则设置到 RPC 请求中，没有设置则使用默认值
+        const bool has_fields = !rpc.file_id().empty() &&
+                                (!body.isMember("sheetName") || body["sheetName"].isString()) &&
+                                (!body.isMember("page") || body["page"].isInt()) &&
+                                (!body.isMember("pageSize") || body["pageSize"].isInt());
+        if (has_fields)
+        {
+            rpc.set_sheet_name(Utils::ReadJsonString(body, "sheetName"));
+            rpc.set_page_number(body["page"].asInt());
+            rpc.set_page_size(body["pageSize"].asInt());
+        }
+        ForwardFile(*_channels, response, rpc, has_fields, &FileService_Stub::PreviewExcel, ExcelPreviewResult);
     }
 
     void GatewayServiceImpl::GetFileList(const httplib::Request &request, httplib::Response &response)
@@ -584,17 +678,7 @@ namespace chat2data
         rpc.set_request_id(request.get_param_value("requestId"));
         rpc.set_session_id(request.get_param_value("sessionId"));
         rpc.set_filename(request.get_param_value("filename"));
-        const auto content_type = request.get_header_value("Content-Type");
-        const auto mime = std::string_view(content_type).substr(0, content_type.find(';')); // 取 Content-Type 的主类型部分
-        constexpr std::size_t kMaxAttachmentSize = 10 * 1024 * 1024;                        // 10 MB
-        if (request.body.size() > kMaxAttachmentSize)
-        {
-            ReplyError(response, 413, rpc.request_id(), ErrorCode::FILE_INVALID_INPUT);
-            return;
-        }
-        // 检查请求体是否包含必要字段：文件名、文件内容以及 Content-Type 是否为 application/octet-stream
-        const bool has_fields = !rpc.filename().empty() && !request.body.empty() && Utils::ToAsciiLower(Utils::TrimAsciiWhitespace(mime)) == "application/octet-stream";
-        ForwardFile(*_channels, response, rpc, has_fields, &FileService_Stub::UploadSQLiteFile, FileIdResult<chat2Data::UploadSQLiteFileResponse>, request.body);
+        ForwardFileUpload(*_channels, request, response, rpc, !rpc.filename().empty(), &FileService_Stub::UploadSQLiteFile);
     }
 
     void GatewayServiceImpl::ConnectDatabase(const httplib::Request &request, httplib::Response &response)
