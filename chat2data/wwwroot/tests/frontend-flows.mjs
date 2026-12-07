@@ -52,8 +52,13 @@ await context.route('**/api/**', async route => {
       previewFailure = false
       await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ requestId: fields.requestId, errorCode: 702, errorMsg: '服务暂时忙，请重试' }) }); return
     }
-    const sheet = (name, page = 1) => ({ name, totalRows: 51, colCount: 2, currentPage: page, totalPages: 2, pageSize: 50, columns: ['名称', '数值'], data: [[`${name}-${page}`, '10']] })
-    result = { fileId: 'excel-1', fileName: '样例.xlsx', fileSize: 8, fileExt: 'xlsx', excelData: { sheets: fields.sheetName ? [sheet(fields.sheetName, fields.page)] : [sheet('明细'), sheet('统计')] } }
+    const sheet = (name, page = 1, pageSize = 50) => ({
+      name, totalRows: 121, colCount: 12, currentPage: page, totalPages: Math.ceil(121 / pageSize), pageSize,
+      columns: ['名称', ...Array.from({ length: 11 }, (_, i) => `字段 ${i + 1} 的完整说明标题`)],
+      data: Array.from({ length: Math.min(pageSize, 121 - (page - 1) * pageSize) }, (_, i) =>
+        [i ? `${name}-${page}/${i + 1}` : `${name}-${page}`, ...Array(10).fill('区域进度与工作安排明细说明'), String(i + 10)]),
+    })
+    result = { fileId: 'excel-1', fileName: '样例.xlsx', fileSize: 8, fileExt: 'xlsx', excelData: { sheets: fields.sheetName ? [sheet(fields.sheetName, fields.page, fields.pageSize)] : [sheet('明细'), sheet('统计')] } }
   } else if (path === '/api/file/download') {
     await route.fulfill({ contentType: 'application/octet-stream', body: 'workbook' }); return
   } else if (path === '/api/file/sqlite-1' && req.method() === 'DELETE') {
@@ -78,10 +83,56 @@ await context.route('**/api/**', async route => {
   await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ requestId: fields.requestId, errorCode, errorMsg, result, ...extra }) })
 })
 const go = async route => { await page.evaluate(route => { location.hash = '/' + route }, route) }
+async function dragLeft(locator, x) {
+  const box = await locator.boundingBox()
+  const y = box.y + box.height / 2
+  await page.mouse.move(box.x + box.width / 2, y)
+  await page.mouse.down()
+  await page.mouse.move(x, y, { steps: 12 })
+  await page.mouse.up()
+}
+
 try {
   await page.goto(base)
   await page.getByRole('button', { name: '选择文件', exact: true }).waitFor()
   assert.equal(await page.getByRole('button', { name: '选择文件', exact: true }).isEnabled(), true)
+  const dataArea = page.getByRole('complementary', { name: '数据区' })
+  const choose = await page.getByRole('button', { name: '选择文件', exact: true }).boundingBox()
+  const existing = await page.getByRole('button', { name: '从我的文件中选择', exact: true }).boundingBox()
+  const area = await dataArea.boundingBox()
+  assert.equal(choose.width, existing.width)
+  assert.equal(choose.height, existing.height)
+  assert.ok(choose.y > area.y + area.height / 2 - 30, '上传操作应在数据面板中部')
+
+  const dataDivider = page.getByRole('separator', { name: '调整数据区宽度' })
+  await dataDivider.hover()
+  assert.equal(await dataDivider.evaluate(el => getComputedStyle(el).outlineStyle), 'none')
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.workbench-divider'), '::after').opacity === '1')
+  await page.getByRole('button', { name: '收起数据区' }).click()
+  await dataArea.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '展开数据区' }).click()
+  await dataDivider.waitFor()
+  const sidebarDivider = page.getByRole('separator', { name: '调整侧栏宽度' })
+  const sidebar = page.getByRole('complementary', { name: '侧栏' })
+  const sidebarStart = await sidebar.boundingBox()
+  await dragLeft(sidebarDivider, sidebarStart.width + 60)
+  assert.equal((await sidebar.boundingBox()).width, sidebarStart.width)
+  await dragLeft(sidebarDivider, 100)
+  await page.getByRole('button', { name: '展开侧栏' }).click()
+  await page.waitForFunction(() => document.querySelector('.app-sidebar').getBoundingClientRect().width === 240)
+  await page.getByRole('button', { name: '用户菜单' }).click()
+  const menu = page.getByRole('menu')
+  await menu.getByRole('menuitemradio', { name: '跟随系统' }).waitFor()
+  assert.equal(await menu.getByText('主题', { exact: true }).count(), 0)
+  await menu.getByRole('menuitemradio', { name: '浅色' }).click()
+  const lineColor = () => dataDivider.evaluate(el => getComputedStyle(el, '::after').backgroundColor)
+  await dataDivider.hover()
+  const lightLine = await lineColor()
+  await page.getByRole('button', { name: '用户菜单' }).click()
+  await menu.getByRole('menuitemradio', { name: '深色' }).click()
+  await dataDivider.hover()
+  assert.notEqual(await lineColor(), lightLine)
+
   await page.locator('input[type=file]').first().setInputFiles({ name: '样例.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('workbook') })
   await page.getByText('明细-1', { exact: true }).waitFor()
   previewFailure = true
@@ -91,6 +142,51 @@ try {
   await page.getByText('明细-2', { exact: true }).waitFor()
   await page.getByRole('tab', { name: '统计', exact: true }).click()
   await page.getByText('统计-1', { exact: true }).waitFor()
+  const mainBox = await page.getByRole('main').boundingBox()
+  await dragLeft(dataDivider, mainBox.x + 35)
+  await page.getByRole('button', { name: '退出全屏视图' }).waitFor()
+  await page.waitForFunction(() => document.querySelector('.app-sidebar').getBoundingClientRect().width === 0)
+  await page.getByText('AI 分析待开放', { exact: true }).waitFor()
+
+  const tableRegion = page.getByRole('region', { name: '工作表数据' })
+  const tableRows = tableRegion.locator('tbody tr')
+  const scrollBar = page.getByRole('slider', { name: '横向滚动表格' })
+  assert.equal(await tableRows.count(), 50)
+  assert.equal(await tableRows.first().locator('td').last().evaluate(el => getComputedStyle(el).textAlign), 'left')
+  const sliderBox = await scrollBar.boundingBox()
+  await tableRegion.evaluate(el => { el.scrollTop = el.scrollHeight })
+  assert.deepEqual(await scrollBar.boundingBox(), sliderBox)
+  const gripY = sliderBox.y + sliderBox.height / 2
+  await page.mouse.move(sliderBox.x + 90, gripY)
+  await page.mouse.down()
+  assert.equal(await tableRegion.evaluate(el => el.scrollLeft), 0, '加长后的滑块可从左端较宽区域抓住')
+  await page.mouse.move(sliderBox.x + sliderBox.width - 1, gripY, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[aria-label="工作表数据"]')
+    return Math.abs(el.scrollWidth - el.clientWidth - el.scrollLeft) < 2
+  })
+  await scrollBar.focus()
+  await page.keyboard.press('End')
+  await page.waitForFunction(() => document.querySelector('[aria-label="工作表数据"]').scrollLeft > 0)
+
+  const rowCount = page.getByLabel('每页行数')
+  await rowCount.fill('20')
+  await rowCount.press('Enter')
+  await page.waitForFunction(() => document.querySelectorAll('[aria-label="工作表数据"] tbody tr').length === 20)
+  assert.ok(requests.some(({ path, fields }) => path === '/api/file/preview' && fields.pageSize === 20 && fields.page === 1))
+
+  const pageNumber = page.getByLabel('当前页码')
+  await pageNumber.fill('3')
+  await pageNumber.press('Enter')
+  await page.getByText('统计-3', { exact: true }).waitFor()
+  assert.equal(await tableRows.count(), 20)
+  assert.ok(requests.some(({ path, fields }) => path === '/api/file/preview' && fields.pageSize === 20 && fields.page === 3))
+
+  await page.getByRole('button', { name: '退出全屏视图' }).click()
+  await dataDivider.waitFor()
+  await page.getByText('统计-3', { exact: true }).waitFor()
+
   await page.getByRole('button', { name: '更换文件', exact: true }).click()
   await page.getByRole('button', { name: '从我的文件中选择', exact: true }).click()
   await page.getByRole('button', { name: /样例.xlsx/ }).click()
@@ -99,6 +195,12 @@ try {
   await page.getByText('明细-1', { exact: true }).waitFor()
   assert.ok(page.url().includes('file=excel-1'))
   await go('files')
+  const search = page.getByRole('textbox', { name: '搜索文件' })
+  const fileList = page.getByRole('table')
+  await fileList.waitFor()
+  const [searchBox, listBox] = await Promise.all([search.boundingBox(), fileList.boundingBox()])
+  assert.ok(Math.abs(searchBox.x + searchBox.width - listBox.x - listBox.width) <= 2)
+
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: '下载 样例.xlsx', exact: true }).click()
   assert.equal((await download).suggestedFilename(), '样例.xlsx')
@@ -168,5 +270,5 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('chat2data.session')), null)
   assert.deepEqual(errors, [])
   assert.equal(connections.size, 0)
-  console.log('PASS Excel 上传/分页/换表/已有文件/下载、MySQL 空密码连接/换表/断连、SQLite 上传/原表切换/占用提示/断连删除、预览失败重试、刷新恢复预览、文件详情、空数据库刷新、AI 隔离、移动端入口、主题、退出登录、密码登录、会话失效')
+  console.log('PASS Excel 上传/分页/跳页/换表/已有文件/下载、分栏拖动/收起/全屏、MySQL 空密码连接/换表/断连、SQLite 上传/原表切换/占用提示/断连删除、预览失败重试、刷新恢复预览、文件详情、空数据库刷新、AI 隔离、移动端入口、主题、退出登录、密码登录、会话失效')
 } finally { await browser.close() }

@@ -205,8 +205,9 @@ export function DbPage() {
     </div>
   )
 
-  const chatArea = (
+  const chatArea = (compact: boolean) => (
     <AssistantChat
+      compact={compact}
       assistant={assistant}
       kind="db"
       onCreate={() => void assistant.createSession()}

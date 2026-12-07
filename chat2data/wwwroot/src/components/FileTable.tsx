@@ -94,7 +94,7 @@ export function FileTable() {
             </button>
           ))}
         </div>
-        <div className="relative min-w-48 flex-1 sm:max-w-xs">
+        <div className="relative ml-auto min-w-48 flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" aria-hidden="true" />
           <Input aria-label="搜索文件" placeholder="搜索文件名" className="pl-8" value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>

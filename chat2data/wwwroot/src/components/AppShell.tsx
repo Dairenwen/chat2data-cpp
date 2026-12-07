@@ -7,11 +7,10 @@ import {
   Database, FileSpreadsheet, FolderOpen, History, LogOut, Menu, Monitor, Moon,
   PanelLeftClose, PanelLeftOpen, Plus, Sun, UserRound, X,
 } from "lucide-react"
-import { type ReactNode, useEffect, useMemo, useState } from "react"
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react"
 import { ai } from "../api/ai"
 import { type UserInfo } from "../api/users"
-import { dateGroup, dateGroups } from "../lib/utils"
-import { cn } from "../lib/utils"
+import { cn, dateGroup, dateGroups } from "../lib/utils"
 import { type Route, navigate } from "../lib/router"
 import { type Theme, useApp } from "../store/app"
 import { Brand } from "./Brand"
@@ -42,7 +41,7 @@ export function Avatar({ nickname, className }: { nickname: string; className?: 
   )
 }
 
-function UserMenu({ user, collapsed, onLogout }: { user: UserInfo; collapsed: boolean; onLogout: () => void }) {
+function UserMenu({ user, onLogout }: { user: UserInfo; onLogout: () => void }) {
   const { theme, setTheme } = useApp()
   return (
     <DropdownMenu.Root>
@@ -52,12 +51,10 @@ function UserMenu({ user, collapsed, onLogout }: { user: UserInfo; collapsed: bo
           className="flex w-full items-center gap-2 rounded-md p-2 text-left transition-ui hover:bg-accent"
         >
           <Avatar nickname={user.nickname} />
-          {!collapsed && (
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm" title={user.nickname}>{user.nickname}</span>
-              <span className="block truncate text-xs text-muted-foreground" title={user.email}>{user.email}</span>
-            </span>
-          )}
+          <span className="sidebar-label min-w-0 flex-1">
+            <span className="block truncate text-sm" title={user.nickname}>{user.nickname}</span>
+            <span className="block truncate text-xs text-muted-foreground" title={user.email}>{user.email}</span>
+          </span>
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -66,8 +63,7 @@ function UserMenu({ user, collapsed, onLogout }: { user: UserInfo; collapsed: bo
             <UserRound className="size-4" strokeWidth={1.5} />个人中心
           </DropdownMenu.Item>
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
-          <DropdownMenu.Label className="px-2 py-1 text-xs text-muted-foreground">主题</DropdownMenu.Label>
-          <DropdownMenu.RadioGroup value={theme} onValueChange={(value) => setTheme(value as Theme)}>
+          <DropdownMenu.RadioGroup aria-label="主题" value={theme} onValueChange={(value) => setTheme(value as Theme)}>
             {themeItems.map(({ value, label, icon: Icon }) => (
               <DropdownMenu.RadioItem key={value} value={value} className={menuItem}>
                 <Icon className="size-4" strokeWidth={1.5} />{label}
@@ -132,21 +128,78 @@ function RecentSessions({ onPick }: { onPick: () => void }) {
 
 type Props = { route: Route; user: UserInfo; onLogout: () => void; children: ReactNode }
 
+const collapsedWidth = 64
+const collapseThreshold = 136
+const defaultSidebarWidth = 240
+
 export function AppShell({ route, user, onLogout, children }: Props) {
   const { sidebarCollapsed, toggleSidebar } = useApp()
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [sidebarWidth, setSidebarWidth] = useState(defaultSidebarWidth)
+  const [dragWidth, setDragWidth] = useState<number | null>(null)
+  const drag = useRef<{ pointerId: number; clientX: number; width: number; narrowest: number } | null>(null)
+  const sidebarId = useId()
   const desktop = useMediaQuery("(min-width: 768px)")
+  const visibleWidth = dragWidth ?? (sidebarCollapsed ? collapsedWidth : sidebarWidth)
   useEffect(() => { if (desktop) setDrawerOpen(false) }, [desktop])
+
+  function startResize(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || drag.current || sidebarCollapsed) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    drag.current = { pointerId: event.pointerId, clientX: event.clientX, width: sidebarWidth, narrowest: sidebarWidth }
+    setDragWidth(sidebarWidth)
+  }
+
+  function resizeFromPointer(event: PointerEvent<HTMLDivElement>) {
+    const start = drag.current
+    if (!start || start.pointerId !== event.pointerId) return
+    // 仅记录更窄的宽度，向右移动指针时保留当前位置。
+    start.narrowest = Math.min(start.narrowest, start.width + event.clientX - start.clientX)
+    if (start.narrowest <= collapseThreshold) {
+      // 拖过阈值时吸附到图标栏，重新展开沿用拖动前的宽度。
+      toggleSidebar()
+      cancelResize()
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } else {
+      setDragWidth(start.narrowest)
+    }
+  }
+
+  function cancelResize() {
+    drag.current = null
+    setDragWidth(null)
+  }
+
+  function finishResize(event: PointerEvent<HTMLDivElement>) {
+    const start = drag.current
+    if (!start || start.pointerId !== event.pointerId) return
+    setSidebarWidth(start.narrowest)
+    cancelResize()
+  }
+
+  function resizeFromKeyboard(event: KeyboardEvent<HTMLDivElement>) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
+    event.preventDefault()
+    if (event.key === "ArrowRight" || event.key === "End") return
+    if (event.key === "Home" || event.key === "Enter" || sidebarWidth - 16 <= collapseThreshold) {
+      toggleSidebar()
+    } else {
+      setSidebarWidth(sidebarWidth - 16)
+    }
+  }
 
   // 抽屉始终展开显示；桌面端按折叠状态显示图标态。
   const sidebar = (collapsed: boolean, closeDrawer: () => void) => (
-    <div className="flex h-full flex-col gap-4 p-3">
-      <div className={cn("flex items-center", collapsed ? "justify-center" : "justify-between")}>
-        {!collapsed && <Brand />}
+    <div className="sidebar-content flex h-full min-w-0 flex-col gap-4 overflow-hidden p-3" data-collapsed={collapsed}>
+      <div className="flex items-center justify-between">
+        <span className="sidebar-label min-w-0 flex-1 overflow-hidden whitespace-nowrap"><Brand /></span>
         <Button
           variant="ghost"
           size="icon"
           aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
+          aria-expanded={!collapsed}
+          aria-controls={sidebarId}
           className="hidden md:inline-flex"
           onClick={toggleSidebar}
         >
@@ -160,10 +213,10 @@ export function AppShell({ route, user, onLogout, children }: Props) {
         variant="outline"
         aria-label={aiEnabled ? "新建会话" : "新建工作区"}
         title={aiEnabled ? "新建会话" : "新建工作区"}
-        className={cn("h-10 border-transparent bg-background/70 shadow-sm", collapsed ? "px-0" : "justify-start")}
+        className="h-10 justify-start gap-0 overflow-hidden border-transparent bg-background/70 px-3 shadow-sm"
         onClick={() => { navigate(route === "db" ? "db" : "excel", { new: String(Date.now()) }); closeDrawer() }}
       >
-        <Plus />{!collapsed && (aiEnabled ? "新建会话" : "新建工作区")}
+        <Plus /><span className="sidebar-label ml-2 whitespace-nowrap">{aiEnabled ? "新建会话" : "新建工作区"}</span>
       </Button>
       <nav aria-label="主导航" className="grid gap-0.5">
         {navItems.map(({ route: target, label, icon: Icon }) => {
@@ -175,35 +228,50 @@ export function AppShell({ route, user, onLogout, children }: Props) {
               aria-label={label}
               title={label}
               onClick={() => { navigate(target); closeDrawer() }}
-              className={cn(
-                "nav-link transition-ui",
-                collapsed && "justify-center px-0",
-              )}
+              className="nav-link overflow-hidden transition-ui"
             >
               <Icon className="size-4 shrink-0" strokeWidth={1.5} />
-              {!collapsed && label}
+              <span className="sidebar-label whitespace-nowrap">{label}</span>
             </button>
           )
         })}
       </nav>
-      {!collapsed && (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <p className="px-3 pb-3 pt-1 text-xs text-muted-foreground">最近会话</p>
-          <RecentSessions onPick={closeDrawer} />
-        </div>
-      )}
-      {collapsed && <div className="flex-1" />}
-      <UserMenu user={user} collapsed={collapsed} onLogout={onLogout} />
+      <div className="sidebar-label min-h-0 flex-1 overflow-y-auto" inert={collapsed}>
+        <p className="px-3 pb-3 pt-1 text-xs text-muted-foreground">最近会话</p>
+        <RecentSessions onPick={closeDrawer} />
+      </div>
+      <UserMenu user={user} onLogout={onLogout} />
     </div>
   )
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-background">
+    <div className="app-shell flex h-dvh overflow-hidden bg-background">
       <aside
+        id={sidebarId}
         aria-label="侧栏"
-        className={cn("app-sidebar hidden shrink-0 border-r border-sidebar-border bg-sidebar md:block", sidebarCollapsed ? "w-16" : "w-60")}
+        data-resizing={dragWidth !== null}
+        style={{ "--sidebar-width": `${visibleWidth}px` } as CSSProperties}
+        className="app-sidebar relative hidden shrink-0 bg-sidebar md:block"
       >
         {sidebar(sidebarCollapsed, () => {})}
+        <div
+          role="separator"
+          aria-label="调整侧栏宽度"
+          aria-orientation="vertical"
+          aria-controls={sidebarId}
+          aria-valuemin={collapsedWidth}
+          aria-valuemax={defaultSidebarWidth}
+          aria-valuenow={Math.round(visibleWidth)}
+          aria-description="向左缩窄侧栏，收起后使用顶部按钮展开"
+          hidden={sidebarCollapsed}
+          tabIndex={0}
+          onPointerDown={startResize}
+          onPointerMove={resizeFromPointer}
+          onPointerUp={finishResize}
+          onLostPointerCapture={cancelResize}
+          onKeyDown={resizeFromKeyboard}
+          className="sidebar-divider resize-divider absolute inset-y-[52px_4px] -right-1.5 z-20 w-3 touch-none select-none"
+        />
       </aside>
 
       <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>

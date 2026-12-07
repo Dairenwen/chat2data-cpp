@@ -146,8 +146,88 @@
   .nav-link:hover { color: var(--foreground); background: var(--accent); }
   .nav-link[aria-current="page"] { color: var(--foreground); background: var(--accent); }
   .nav-link[aria-current="page"] svg { color: var(--verdant); }
-  .app-sidebar { transition: width 220ms cubic-bezier(.2,.8,.2,1); }
+  .app-sidebar { width: var(--sidebar-width); border-right: 1px solid var(--sidebar-border); transition: width 240ms cubic-bezier(.2,.8,.2,1), border-color 180ms, visibility 240ms; }
+  .sidebar-label { transition: opacity 160ms, transform 200ms ease, visibility 200ms; }
+  .sidebar-content[data-collapsed="true"] .sidebar-label { opacity: 0; transform: translateX(-6px); visibility: hidden; }
+  .app-sidebar[data-resizing="true"] { transition: none; }
+  .resize-divider { cursor: col-resize; outline: none; }
+  .resize-divider::after {
+    position: absolute;
+    inset: 0 auto 0 50%;
+    width: 1px;
+    content: "";
+    pointer-events: none;
+    background: color-mix(in oklab, var(--foreground) 44%, transparent);
+    opacity: 0;
+    transition: opacity 140ms ease;
+  }
+  .resize-divider:hover::after, .resize-divider:focus-visible::after,
+  .app-sidebar[data-resizing="true"] .sidebar-divider::after,
+  .assistant-workbench[data-resizing="true"] .workbench-divider::after { opacity: 1; }
+  @media (min-width: 768px) {
+    .app-shell:has(.assistant-workbench[data-view="fullscreen"]) .app-sidebar {
+      width: 0;
+      border-right-width: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .assistant-workbench { --panel-motion: 260ms cubic-bezier(.2,.8,.2,1); }
+    .workbench-divider { width: 12px; transition: width var(--panel-motion); }
+    .workbench-pane-slot {
+      width: var(--workbench-data-width);
+      overflow: hidden;
+      transition: width var(--panel-motion), opacity var(--panel-motion), margin-bottom var(--panel-motion), visibility var(--panel-motion);
+    }
+    .assistant-workbench[data-resizing="true"] .workbench-pane-slot { transition: none; }
+    .assistant-workbench[data-view="closed"] .workbench-pane-slot { width: 0; opacity: 0; visibility: hidden; }
+    .assistant-workbench[data-view="closed"] .workbench-divider,
+    .assistant-workbench[data-view="fullscreen"] .workbench-divider { width: 0; visibility: hidden; }
+    .assistant-workbench[data-view="fullscreen"] { padding-inline: .75rem; }
+    .assistant-workbench[data-view="fullscreen"] .workbench-pane-slot { width: 100%; margin-bottom: 52px; }
+    .assistant-workbench[data-view="fullscreen"][data-ai-enabled="true"] .workbench-pane-slot { margin-bottom: 116px; }
+    .assistant-workbench[data-view="fullscreen"] .workbench-chat {
+      position: absolute;
+      z-index: 20;
+      bottom: .75rem;
+      left: 50%;
+      width: min(calc(100% - 2rem), 44rem);
+      transform: translateX(-50%);
+      animation: fade-in 220ms ease-out;
+    }
+  }
   .workspace-pane { border: 1px solid var(--border); border-radius: 16px; background: var(--background); overflow: hidden; }
+  .sheet-table-viewport { overflow-x: hidden; }
+  @supports selector(::-webkit-scrollbar) {
+    .sheet-table-viewport { overflow-x: auto; scrollbar-width: auto; scrollbar-color: auto; }
+    .sheet-table-viewport::-webkit-scrollbar { width: 8px; }
+    .sheet-table-viewport::-webkit-scrollbar:horizontal { height: 0; }
+    .sheet-table-viewport::-webkit-scrollbar-thumb {
+      border-radius: 999px;
+      background: color-mix(in oklab, var(--foreground) 29%, transparent);
+    }
+  }
+  .sheet-horizontal-scroll {
+    --sheet-scroll-thumb-width: clamp(64px, 30%, 300px);
+    appearance: none;
+    height: 18px;
+    border-radius: 999px;
+    background: var(--secondary);
+    cursor: ew-resize;
+  }
+  .sheet-horizontal-scroll::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--sheet-scroll-thumb-width);
+    height: 12px;
+    border-radius: 999px;
+    background: var(--muted-foreground);
+  }
+  .sheet-horizontal-scroll::-moz-range-thumb {
+    width: var(--sheet-scroll-thumb-width);
+    height: 12px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--muted-foreground);
+  }
   .composer { border: 1px solid var(--border); border-radius: 24px; background: var(--card); box-shadow: 0 4px 20px #00000005; }
   .composer:focus-within { border-color: color-mix(in oklab, var(--foreground) 26%, transparent); box-shadow: 0 4px 24px #00000009; }
   .empty-icon { display: grid; width: 52px; height: 52px; place-items: center; border-radius: 16px; background: var(--card); color: var(--muted-foreground); }

@@ -1,5 +1,7 @@
 import { aiEnabled } from "../lib/constants"
-import { Database, FileSpreadsheet } from "lucide-react"
+import { ChevronDown, ChevronUp, Database, FileSpreadsheet } from "lucide-react"
+import { useId, useState } from "react"
+import { cn } from "../lib/utils"
 import type { AssistantSession } from "../hooks/useAssistantSession"
 import { Composer } from "./Composer"
 import { MessageList } from "./MessageList"
@@ -10,33 +12,57 @@ type Props = {
   assistant: AssistantSession
   kind: "excel" | "db"
   busy?: boolean
+  compact?: boolean
   onCreate: () => void
   onSend: (text: string) => void
   onAttach?: () => void
 }
 
 // 两个工作台共用消息、模型选择和输入区，上传入口由 Excel 页提供。
-export function AssistantChat({ assistant, kind, busy, onCreate, onSend, onAttach }: Props) {
+export function AssistantChat({ assistant, kind, busy, compact = false, onCreate, onSend, onAttach }: Props) {
   const { chat, models, sessionId, modelName, creating, history, retryHistory } = assistant
   const Icon = kind === "excel" ? FileSpreadsheet : Database
-  if (!aiEnabled) return <p role="status" className="p-6 text-sm text-muted-foreground">AI 分析待开放，请在数据区上传文件或查看数据表。</p>
+  const [transcriptOpen, setTranscriptOpen] = useState(false)
+  const transcriptId = useId()
+  if (!aiEnabled) return (
+    <p role="status" className={cn("text-sm text-muted-foreground", compact ? "mx-auto rounded-full border bg-card px-4 py-2 text-center" : "p-6")}>
+      {compact ? "AI 分析待开放" : "AI 分析待开放，请在数据区上传文件或查看数据表。"}
+    </p>
+  )
+  const showTranscript = !compact || transcriptOpen
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {history.loading ? (
-        <div className="p-6"><ListSkeleton rows={4} /></div>
-      ) : history.error ? (
-        <ErrorState error={history.error} onRetry={retryHistory} />
-      ) : !chat.messages.length ? (
-        <div className="grid flex-1 content-center justify-items-center gap-5 px-6 pb-10 text-center">
-          <span className="grid size-14 place-items-center rounded-2xl bg-verdant/10 text-verdant"><Icon className="size-7" strokeWidth={1.4} /></span>
-          <h2 className="text-2xl tracking-tight">{kind === "excel" ? "开始分析 Excel" : "开始查询数据库"}</h2>
-          {!sessionId && (
-            <Button disabled={creating || !models.modelId || history.loading} onClick={onCreate}>
-              {creating ? "创建中…" : "新建会话"}
-            </Button>
-          )}
-        </div>
-      ) : <MessageList messages={chat.messages} streaming={chat.streaming} onRetry={chat.retry} />}
+      <div
+        id={transcriptId}
+        hidden={!showTranscript}
+        className={cn(showTranscript && "flex min-h-0 flex-1 flex-col", compact && "mx-4 mb-2 h-[min(42vh,28rem)] flex-none overflow-hidden rounded-2xl border bg-background shadow-float")}
+      >
+        {history.loading ? (
+          <div className="p-6"><ListSkeleton rows={4} /></div>
+        ) : history.error ? (
+          <ErrorState error={history.error} onRetry={retryHistory} />
+        ) : !chat.messages.length ? (
+          <div className="grid flex-1 content-center justify-items-center gap-5 px-6 pb-10 text-center">
+            <span className="grid size-14 place-items-center rounded-2xl bg-verdant/10 text-verdant"><Icon className="size-7" strokeWidth={1.4} /></span>
+            <h2 className="text-2xl tracking-tight">{kind === "excel" ? "开始分析 Excel" : "开始查询数据库"}</h2>
+            {!sessionId && (
+              <Button disabled={creating || !models.modelId || history.loading} onClick={onCreate}>
+                {creating ? "创建中…" : "新建会话"}
+              </Button>
+            )}
+          </div>
+        ) : <MessageList messages={chat.messages} streaming={chat.streaming} onRetry={chat.retry} />}
+      </div>
+      {compact && (
+        <Button
+          variant="outline" size="sm" className="absolute right-6 -top-8"
+          aria-controls={transcriptId} aria-expanded={transcriptOpen}
+          onClick={() => setTranscriptOpen((open) => !open)}
+        >
+          {transcriptOpen ? <ChevronDown /> : <ChevronUp />}
+          {transcriptOpen ? "收起对话" : "展开对话"}
+        </Button>
+      )}
       <Composer
         key={sessionId}
         streaming={chat.streaming}

@@ -1,11 +1,12 @@
 // 消息列表：用户消息使用圆角气泡，助手回答保留完整阅读宽度。
 // 自动滚到底部；用户上滑后不再强制拉回，出现“回到底部”按钮。
+import * as Tooltip from "@radix-ui/react-tooltip"
 import { ArrowDown, Check, Copy, RefreshCw } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { isUnavailable } from "../api/client"
 import type { ChatMessage } from "../hooks/useChat"
 import { toast } from "../store/toast"
-import { copyText } from "../lib/utils"
+import { cn, copyText } from "../lib/utils"
 import { Markdown } from "./Markdown"
 import { Button } from "./ui"
 
@@ -32,6 +33,8 @@ type Props = { messages: ChatMessage[]; streaming: boolean; onRetry: () => void 
 export function MessageList({ messages, streaming, onRetry }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  const userNodes = useRef(new Map<string, HTMLDivElement>())
+  const questions = messages.filter((item) => item.role === "user")
   const [showJump, setShowJump] = useState(false)
 
   function onScroll() {
@@ -48,6 +51,18 @@ export function MessageList({ messages, streaming, onRetry }: Props) {
     setShowJump(false)
   }
 
+  function jumpToQuestion(id: string) {
+    const container = box.current
+    const target = userNodes.current.get(id)
+    if (!container || !target) return
+    pinned.current = false
+    // 只滚动消息列表，数据区和工作台位置保持稳定。
+    container.scrollTo({
+      top: container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top - 16,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    })
+  }
+
   useEffect(() => {
     if (pinned.current) box.current?.scrollTo({ top: box.current.scrollHeight })
   }, [messages])
@@ -55,11 +70,17 @@ export function MessageList({ messages, streaming, onRetry }: Props) {
   const last = messages.length - 1
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={box} onScroll={onScroll} className="h-full overflow-y-auto px-5 py-8" role="log" aria-live="polite" aria-label="对话消息">
+      <div ref={box} onScroll={onScroll} className={cn("h-full overflow-y-auto px-5 py-8", questions.length > 0 && "pl-11")} role="log" aria-live="polite" aria-label="对话消息">
         <div className="mx-auto grid max-w-3xl gap-8">
           {messages.map((message, i) =>
             message.role === "user" ? (
-              <div key={message.id} className="ml-auto max-w-[85%] animate-[enter_180ms_ease-out] whitespace-pre-wrap break-words rounded-2xl bg-secondary/65 px-4 py-3 text-sm leading-7">
+              <div
+                key={message.id}
+                ref={(element) => {
+                  if (element) userNodes.current.set(message.id, element)
+                  else userNodes.current.delete(message.id)
+                }}
+                className="ml-auto max-w-[85%] animate-[enter_180ms_ease-out] whitespace-pre-wrap break-words rounded-2xl bg-secondary/65 px-4 py-3 text-sm leading-7">
                 {message.content}
               </div>
             ) : (
@@ -87,6 +108,31 @@ export function MessageList({ messages, streaming, onRetry }: Props) {
           )}
         </div>
       </div>
+      {questions.length > 0 && (
+        <nav aria-label="对话导航" className="absolute top-1/2 left-1 max-h-[55%] -translate-y-1/2 overflow-y-auto overscroll-contain [scrollbar-width:none]">
+          <Tooltip.Provider delayDuration={160}>
+            {questions.map((message, index) => (
+              <Tooltip.Root key={message.id}>
+                <Tooltip.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`跳转到第 ${index + 1} 条提问`}
+                    className="group grid h-5 w-7 place-items-center rounded-sm hover:bg-accent focus-visible:-outline-offset-2"
+                    onClick={() => jumpToQuestion(message.id)}
+                  >
+                    <span aria-hidden="true" className="h-0.5 w-3 rounded-full bg-muted-foreground/60 transition-ui group-hover:w-4 group-hover:bg-foreground group-focus-visible:bg-foreground" />
+                  </button>
+                </Tooltip.Trigger>
+                <Tooltip.Portal>
+                  <Tooltip.Content side="right" sideOffset={8} className="z-50 max-h-48 max-w-[min(18rem,80vw)] overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-popover px-3 py-2 text-sm shadow-float">
+                    {message.content}
+                  </Tooltip.Content>
+                </Tooltip.Portal>
+              </Tooltip.Root>
+            ))}
+          </Tooltip.Provider>
+        </nav>
+      )}
       {showJump && (
         <Button variant="outline" size="sm" className="absolute bottom-3 left-1/2 -translate-x-1/2" onClick={jump}>
           <ArrowDown />回到底部

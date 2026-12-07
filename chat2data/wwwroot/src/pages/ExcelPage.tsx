@@ -131,7 +131,7 @@ export function ExcelPage() {
   const data = picking ? (
     <FilePicker onPick={(id) => void pickExisting(id)} onCancel={() => setPicking(false)} />
   ) : showUpload ? (
-    <div>
+    <div className="flex min-h-full flex-col">
       <UploadPanel
         stage={upload.stage}
         percent={upload.percent}
@@ -163,9 +163,10 @@ export function ExcelPage() {
     </div>
   )
 
-  const chatArea = (
+  const chatArea = (compact: boolean) => (
     <>
       <AssistantChat
+        compact={compact}
         assistant={assistant}
         kind="excel"
         busy={upload.active}

@@ -37,14 +37,14 @@ export function UploadPanel({ disabledReason, stage, percent, active, error, acc
   }
 
   return (
-    <div className="grid gap-4 p-4 text-center">
+    <div className="flex flex-1 flex-col gap-4 p-4 text-center">
       <div
         onDragOver={(event) => { event.preventDefault(); if (!disabled) setOver(true) }}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
         title={disabledReason}
         className={cn(
-          "grid justify-items-center gap-3 rounded-md px-4 py-12 transition-ui",
+          "grid flex-1 content-center justify-items-center gap-3 rounded-md px-2 py-8 transition-ui sm:px-4",
           over && "bg-accent",
           disabled && "opacity-60",
         )}
@@ -63,14 +63,10 @@ export function UploadPanel({ disabledReason, stage, percent, active, error, acc
             if (file) onFile(file)
           }}
         />
-        <div className="flex flex-wrap justify-center gap-2">
-          <span title={disabledReason}>
-            <Button variant="outline" disabled={disabled} onClick={() => input.current?.click()}>选择文件</Button>
-          </span>
+        <div className="grid w-full max-w-[21rem] grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+          <Button variant="outline" className="w-full whitespace-nowrap px-2" disabled={disabled} title={disabledReason} onClick={() => input.current?.click()}>选择文件</Button>
           {onPickExisting && (
-            <span title={disabledReason}>
-              <Button variant="ghost" disabled={!!disabledReason || active} onClick={onPickExisting}><FolderOpen />从我的文件中选择</Button>
-            </span>
+            <Button variant="outline" className="w-full whitespace-nowrap px-2" disabled={disabled} title={disabledReason} onClick={onPickExisting}><FolderOpen />从我的文件中选择</Button>
           )}
         </div>
       </div>
