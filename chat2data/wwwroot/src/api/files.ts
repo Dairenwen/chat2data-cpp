@@ -3,6 +3,8 @@ import { ApiError, getSessionId, newRequestId, parseReply, request, requestBlob,
 
 export type FileItem = { fileId: string; fileName: string; fileSize: number; uploadTime: number }
 
+export type FileInfo = FileItem & { fileExt: string }
+
 export type ExcelSheet = {
   name: string
   totalRows: number
@@ -64,6 +66,7 @@ function uploadBinary(
 }
 
 export const files = {
+  info: (fileId: string) => request<FileInfo>("/api/file/info", { method: "GET", query: { fileId } }),
   async list() {
     const data = await request<{ fileList: FileItem[] }>("/api/file/list")
     return data?.fileList ?? []

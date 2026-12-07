@@ -1,5 +1,5 @@
 // 数据区的上传面板：大拖拽区 + 整体状态（校验 → 上传信息 → 上传文件 → 服务端解析 → 预览就绪）。
-// 未创建聊天会话前上传入口禁用，并以 tooltip 说明。
+// 上传期间禁用重复操作，入口与聊天会话独立。
 import { FolderOpen, Upload, X } from "lucide-react"
 import { type DragEvent, useRef, useState } from "react"
 import { ErrorState } from "./ui"

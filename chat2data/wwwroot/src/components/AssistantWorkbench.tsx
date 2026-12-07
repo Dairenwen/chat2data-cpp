@@ -1,4 +1,5 @@
 // 工作台布局：桌面端可调整宽度或折叠数据区，移动端通过底部标签切换。
+import { aiEnabled } from "../lib/constants"
 import { BarChart3, MessageSquare, PanelRightClose, PanelRightOpen, Table2 } from "lucide-react"
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useId, useRef, useState } from "react"
 import { cn } from "../lib/utils"
@@ -30,7 +31,7 @@ const maxDataWidth = 64
 
 export function AssistantWorkbench({ title, chat, data, analysis, dataLabel = "文件预览", dataToolbar, tab, onTabChange }: Props) {
   const [collapsed, setCollapsed] = useState(false)
-  const [mobile, setMobile] = useState<MobileTab>("chat")
+  const [mobile, setMobile] = useState<MobileTab>(aiEnabled ? "chat" : "data")
   const [dataWidth, setDataWidth] = useState(45)
   const workbench = useRef<HTMLDivElement>(null)
   const drag = useRef<{ pointerId: number; clientX: number; dataWidth: number; workbenchWidth: number } | null>(null)

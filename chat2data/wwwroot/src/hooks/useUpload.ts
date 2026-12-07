@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ApiError } from "../api/client"
 import { type ExcelPreview, files } from "../api/files"
-import { excelExt, excelMaxBytes } from "../lib/constants"
+import { excelExt, uploadMaxBytes } from "../lib/constants"
 import { queryClient } from "../lib/query"
 
 export type UploadStage = "idle" | "validating" | "info" | "uploading" | "parsing" | "ready" | "error"
@@ -16,7 +16,7 @@ export type UploadResult = { fileId: string; preview: ExcelPreview }
 export function validateExcel(file: File) {
   const ext = file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : ""
   if (ext !== excelExt) return "仅支持 .xlsx 格式的 Excel 文件。"
-  if (file.size > excelMaxBytes) return "文件超过 10 MB，请压缩或拆分后再上传。"
+  if (file.size > uploadMaxBytes) return "文件超过 10 MB，请压缩或拆分后再上传。"
   if (file.size === 0) return "文件为空。"
   return ""
 }

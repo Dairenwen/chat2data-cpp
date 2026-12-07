@@ -1,3 +1,4 @@
+import { aiEnabled } from "../lib/constants"
 import { Database, FileSpreadsheet } from "lucide-react"
 import type { AssistantSession } from "../hooks/useAssistantSession"
 import { Composer } from "./Composer"
@@ -18,6 +19,7 @@ type Props = {
 export function AssistantChat({ assistant, kind, busy, onCreate, onSend, onAttach }: Props) {
   const { chat, models, sessionId, modelName, creating, history, retryHistory } = assistant
   const Icon = kind === "excel" ? FileSpreadsheet : Database
+  if (!aiEnabled) return <p role="status" className="p-6 text-sm text-muted-foreground">AI 分析待开放，请在数据区上传文件或查看数据表。</p>
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {history.loading ? (

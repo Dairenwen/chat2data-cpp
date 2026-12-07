@@ -2,7 +2,6 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { useCallback, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { ai } from "./api/ai"
 import { configureClient, errorMessage } from "./api/client"
 import { users } from "./api/users"
 import { AuthPage } from "./AuthPage"
@@ -42,16 +41,13 @@ function App() {
   const [booting, setBooting] = useState(Boolean(sessionId))
   const [bootError, setBootError] = useState("")
 
-  // 启动：先会话登录，再并行请求用户信息和模型列表；模型列表失败不阻塞进入主页。
+  // 启动时验证登录会话，再读取用户资料。
   const enter = useCallback(async (id: string, restore: boolean) => {
     setBooting(true)
     setBootError("")
     try {
       if (restore) await users.sessionLogin(id)
-      const [info] = await Promise.all([
-        users.getInfo(),
-        queryClient.fetchQuery({ queryKey: ["models"], queryFn: ai.models }).catch(() => undefined),
-      ])
+      const info = await users.getInfo()
       if (useApp.getState().sessionId === id) setUser(info)
     } catch (failure) {
       // 会话失效已由请求层统一处理；其余错误允许用户重试。

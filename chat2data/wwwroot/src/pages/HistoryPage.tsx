@@ -1,5 +1,6 @@
 // 历史会话：按今天、昨天、近 7 天、更早分组，带搜索；悬停显示删除，删除需二次确认。
 // 会话列表接口不返回会话类型，点击时先读取历史消息，按 sessionType 决定打开 Excel 还是 DB 页。
+import { aiEnabled } from "../lib/constants"
 import * as Dialog from "@radix-ui/react-dialog"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Search, Trash2 } from "lucide-react"
@@ -28,7 +29,7 @@ export function HistoryPage() {
   // 已读取到的会话类型，用于徽标展示。
   const [types, setTypes] = useState<Record<string, string>>({})
 
-  const list = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions })
+  const list = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions, enabled: aiEnabled })
 
   const remove = useMutation({
     mutationFn: (chatSessionId: string) => ai.deleteSession(chatSessionId),
@@ -59,7 +60,7 @@ export function HistoryPage() {
 
   // 从侧栏“最近会话”进入：直接打开该会话。
   useEffect(() => {
-    if (openId) void open(openId)
+    if (aiEnabled && openId) void open(openId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId])
 
@@ -72,6 +73,8 @@ export function HistoryPage() {
       .map((name) => ({ name, items: sorted.filter((item) => dateGroup(item.updatedAt) === name) }))
       .filter((group) => group.items.length)
   }, [list.data, search])
+
+  if (!aiEnabled) return <PageLayout title="历史会话"><EmptyState title="AI 会话待开放" hint="文件上传、预览和数据库连接已可使用。" /></PageLayout>
 
   return (
     <PageLayout title="历史会话" className="grid gap-6">

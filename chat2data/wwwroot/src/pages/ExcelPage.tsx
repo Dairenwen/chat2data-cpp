@@ -1,5 +1,5 @@
 // 智能 Excel 助手：聊天 + 文件预览 + 结果分析。
-// 流程：选模型 → 新建会话（模型锁定）→ 上传 Excel 并关联会话 → 预览 → 提问。未上传文件时按普通聊天处理。
+// 上传和预览独立运行，AI 服务开放后再关联聊天会话。
 import { useQuery } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
 import { sessionTypes } from "../api/ai"
@@ -14,8 +14,8 @@ import { SheetPreview } from "../components/SheetPreview"
 import { UploadPanel } from "../components/UploadPanel"
 import { Button, EmptyState, ErrorState, ListSkeleton } from "../components/ui"
 import { type UploadResult, useUpload } from "../hooks/useUpload"
-import { excelExt } from "../lib/constants"
-import { useHashRoute } from "../lib/router"
+import { aiEnabled, excelExt } from "../lib/constants"
+import { navigate, useHashRoute } from "../lib/router"
 import { formatSize } from "../lib/utils"
 import { toast } from "../store/toast"
 
@@ -63,12 +63,14 @@ export function ExcelPage() {
   const [replacing, setReplacing] = useState(false)
   const [picking, setPicking] = useState(false)
   const upload = useUpload(async ({ fileId: id, preview: data }: UploadResult, _file, signal) => {
-    await files.mapChat(id, assistant.sessionId, signal)
+    if (aiEnabled && assistant.sessionId) await files.mapChat(id, assistant.sessionId, signal)
     if (signal.aborted) return
     setFileId(id)
     setPreview(data)
     setReplacing(false)
     setTab("data")
+    // 将当前文件写入路由，刷新页面后继续预览同一文件。
+    navigate("excel", { file: id })
   })
   const assistant = useAssistantSession({
     type: sessionTypes.excel,
@@ -106,17 +108,17 @@ export function ExcelPage() {
 
   async function pickExisting(id: string) {
     try {
-      await files.mapChat(id, chatSessionId)
+      if (aiEnabled && chatSessionId) await files.mapChat(id, chatSessionId)
       setFileId(id)
       setPreview(undefined)
       setPicking(false)
       setReplacing(false)
+      navigate("excel", { file: id })
     } catch (failure) {
       toast.error(errorMessage(failure))
     }
   }
 
-  const noSession = chatSessionId ? undefined : "请先新建会话"
   const overview = useQuery({
     queryKey: ["preview", fileId, "overview"],
     queryFn: () => files.preview(fileId),
@@ -131,7 +133,6 @@ export function ExcelPage() {
   ) : showUpload ? (
     <div>
       <UploadPanel
-        disabledReason={noSession}
         stage={upload.stage}
         percent={upload.percent}
         active={upload.active}
@@ -156,7 +157,7 @@ export function ExcelPage() {
             {formatSize(info.fileSize)} · {info.excelData.sheets.length} 个工作表
           </span>
         )}
-        <Button variant="outline" size="sm" disabled={!chatSessionId} title={noSession} onClick={() => setReplacing(true)}>更换文件</Button>
+        <Button variant="outline" size="sm" onClick={() => setReplacing(true)}>更换文件</Button>
       </div>
       <div className="min-h-0 flex-1"><SheetPreview key={fileId} fileId={fileId} initial={info} /></div>
     </div>

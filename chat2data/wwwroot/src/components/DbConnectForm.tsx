@@ -8,7 +8,7 @@ import { ApiError, errorMessage } from "../api/client"
 import { db } from "../api/db"
 import type { DatabaseConfig } from "../api/db"
 import { files } from "../api/files"
-import { sqliteExt } from "../lib/constants"
+import { uploadMaxBytes, sqliteExt } from "../lib/constants"
 import { queryClient } from "../lib/query"
 import { cn } from "../lib/utils"
 import { PageLayout } from "./PageLayout"
@@ -87,9 +87,9 @@ function SqliteForm({ onConnected }: Props) {
     setFileId("")
     setPercent(0)
     const ext = next.name.includes(".") ? next.name.split(".").pop()!.toLowerCase() : ""
-    if (ext !== sqliteExt) {
+    if (ext !== sqliteExt || next.size === 0 || next.size > uploadMaxBytes) {
       setFile(undefined)
-      setError(new ApiError("仅支持 .db 格式的 SQLite 文件。", "business"))
+      setError(new ApiError("请选择有效的 .db 文件，大小为 1 字节至 10 MB。", "business"))
       return
     }
     setError(null)

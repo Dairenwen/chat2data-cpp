@@ -1,4 +1,5 @@
 // 应用外壳：可折叠侧栏、五项导航、最近会话、用户菜单；移动端侧栏收成抽屉。
+import { aiEnabled } from "../lib/constants"
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu"
 import * as Dialog from "@radix-ui/react-dialog"
 import { useQuery } from "@tanstack/react-query"
@@ -86,7 +87,7 @@ function UserMenu({ user, collapsed, onLogout }: { user: UserInfo; collapsed: bo
 
 // 最近会话：按今天、昨天、近 7 天、更早分组；接口未接通时给出明确提示。
 function RecentSessions({ onPick }: { onPick: () => void }) {
-  const query = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions })
+  const query = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions, enabled: aiEnabled })
   const groups = useMemo(() => {
     const sorted = [...(query.data ?? [])].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30)
     return dateGroups
@@ -94,6 +95,7 @@ function RecentSessions({ onPick }: { onPick: () => void }) {
       .filter((group) => group.items.length)
   }, [query.data])
 
+  if (!aiEnabled) return <p className="px-2 text-xs text-muted-foreground">AI 会话将在服务开放后启用。</p>
   if (query.isPending) return <p className="px-2 text-xs text-muted-foreground" role="status">加载中…</p>
   if (query.isError) {
     return (
@@ -156,12 +158,12 @@ export function AppShell({ route, user, onLogout, children }: Props) {
       </div>
       <Button
         variant="outline"
-        aria-label="新建会话"
-        title="新建会话"
+        aria-label={aiEnabled ? "新建会话" : "新建工作区"}
+        title={aiEnabled ? "新建会话" : "新建工作区"}
         className={cn("h-10 border-transparent bg-background/70 shadow-sm", collapsed ? "px-0" : "justify-start")}
         onClick={() => { navigate(route === "db" ? "db" : "excel", { new: String(Date.now()) }); closeDrawer() }}
       >
-        <Plus />{!collapsed && "新建会话"}
+        <Plus />{!collapsed && (aiEnabled ? "新建会话" : "新建工作区")}
       </Button>
       <nav aria-label="主导航" className="grid gap-0.5">
         {navItems.map(({ route: target, label, icon: Icon }) => {

@@ -6,7 +6,7 @@ import { Database, Download, Eye, FileSpreadsheet, Search, Trash2 } from "lucide
 import { useMemo, useState } from "react"
 import { errorMessage } from "../api/client"
 import { type FileItem, files } from "../api/files"
-import { excelExt, sqliteExt } from "../lib/constants"
+import { aiEnabled, excelExt, sqliteExt } from "../lib/constants"
 import { navigate } from "../lib/router"
 import { cn, formatDateTime, formatSize } from "../lib/utils"
 import { toast } from "../store/toast"
@@ -100,6 +100,10 @@ export function FileTable() {
         </div>
       </div>
 
+      {!aiEnabled && rows.some((item) => isExcel(item.fileName)) && (
+        <p className="text-xs text-muted-foreground">Excel 删除将在 AI 会话清理服务开放后启用，当前支持预览和下载。</p>
+      )}
+
       {list.isPending ? <ListSkeleton /> : list.isError ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />
       ) : !list.data.length ? (
@@ -133,7 +137,7 @@ export function FileTable() {
                     <div className="flex gap-1">
                       <Button variant="ghost" size="icon" aria-label={`预览 ${item.fileName}`} title="预览" onClick={() => preview(item)}><Eye /></Button>
                       <Button variant="ghost" size="icon" aria-label={`下载 ${item.fileName}`} title="下载" disabled={downloading === item.fileId} onClick={() => void download(item)}><Download /></Button>
-                      <Button variant="ghost" size="icon" aria-label={`删除 ${item.fileName}`} title="删除" onClick={() => setRemoving(item)}><Trash2 /></Button>
+                      <Button variant="ghost" size="icon" aria-label={`删除 ${item.fileName}`} title={isExcel(item.fileName) && !aiEnabled ? "Excel 删除将在 AI 会话清理服务开放后启用" : "删除"} disabled={isExcel(item.fileName) && !aiEnabled} onClick={() => setRemoving(item)}><Trash2 /></Button>
                     </div>
                   </td>
                 </tr>

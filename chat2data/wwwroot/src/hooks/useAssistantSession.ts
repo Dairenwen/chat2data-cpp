@@ -1,4 +1,5 @@
 // Excel 与 DB 共用的会话流程：选择模型、创建会话、恢复历史和发送消息。
+import { aiEnabled } from "../lib/constants"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ai, type ChatHistory, type SessionType } from "../api/ai"
@@ -30,7 +31,7 @@ export function useAssistantSession(options: Options) {
   const callbacks = useRef(options)
   callbacks.current = options
   const generation = useRef(0)
-  const sessions = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions })
+  const sessions = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions, enabled: aiEnabled })
   const modelName = lockedName || sessions.data?.find((item) => item.chatSessionId === sessionId)?.modelName || ""
 
   const resetSession = useCallback(() => {
@@ -45,9 +46,9 @@ export function useAssistantSession(options: Options) {
   useEffect(() => {
     resetSession()
     const current = generation.current
-    setHistory({ loading: !!openId, error: null })
+    setHistory({ loading: aiEnabled && !!openId, error: null })
     callbacks.current.onReset?.()
-    if (openId) {
+    if (aiEnabled && openId) {
       ai.history(openId).then((data) => {
         if (current !== generation.current) return
         const messages: ChatMessage[] = data.messageList
@@ -66,7 +67,7 @@ export function useAssistantSession(options: Options) {
   }, [newKey, openId, historyTry, chat.reset, resetSession])
 
   const createSession = useCallback(async () => {
-    if (!models.modelId || creating) return
+    if (!aiEnabled || !models.modelId || creating) return
     const current = generation.current
     setCreating(true)
     try {

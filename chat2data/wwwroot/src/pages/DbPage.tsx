@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { sessionTypes } from "../api/ai"
 import { errorMessage } from "../api/client"
 import { db } from "../api/db"
+import { files } from "../api/files"
 import { AnalysisPanel } from "../components/AnalysisPanel"
 import { AssistantChat } from "../components/AssistantChat"
 import { useAssistantSession } from "../hooks/useAssistantSession"
@@ -12,15 +13,21 @@ import { DbConnectForm } from "../components/DbConnectForm"
 import { DbConnectionCard } from "../components/DbConnectionCard"
 import { DataTable } from "../components/DataTable"
 import { Badge, Button, EmptyState, ErrorState, ListSkeleton } from "../components/ui"
-import { useHashRoute } from "../lib/router"
-import { cn } from "../lib/utils"
+import { navigate, useHashRoute } from "../lib/router"
+import { cn, formatSize } from "../lib/utils"
 import { useDb } from "../store/db"
 import { toast } from "../store/toast"
 
 export function DbPage() {
   const { query } = useHashRoute()
   const fileParam = query.get("file")
-  const fileName = query.get("name") ?? "SQLite 文件"
+  // 从文件详情取得名称与大小，连接确认页展示服务端保存的信息。
+  const selectedFile = useQuery({
+    queryKey: ["fileInfo", fileParam],
+    queryFn: () => files.info(fileParam!),
+    enabled: !!fileParam,
+  })
+  const fileName = selectedFile.data?.fileName ?? "SQLite 文件"
   const queryClient = useQueryClient()
   const { connection, setConnection } = useDb()
 
@@ -28,7 +35,6 @@ export function DbPage() {
   const [entered, setEntered] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
   const [connecting, setConnecting] = useState<unknown>(null)
-  const [connectionTry, setConnectionTry] = useState(0)
   const [table, setTable] = useState("")
   const [view, setView] = useState<"backup" | "original">("backup")
   const [tab, setTab] = useState<"data" | "analysis">("data")
@@ -45,19 +51,19 @@ export function DbPage() {
   })
   const { chat } = assistant
 
-  // 从“我的文件”打开 SQLite：直接建立对应连接。
-  useEffect(() => {
-    if (!fileParam) return
-    let cancelled = false
+  // 从文件列表打开 SQLite 时由用户确认连接，已有连接先通过卡片断开。
+  async function connectFile() {
     setConnecting("pending")
-    db.connect({ type: "SQLite", SQLite: { fileId: fileParam, readonly: false } }).then((id) => {
-      if (cancelled) return
+    try {
+      const id = await db.connect({ type: "SQLite", SQLite: { fileId: fileParam!, readonly: false } })
       setConnection({ connectionId: id, type: "SQLite", label: fileName })
       setEntered(true)
       setConnecting(null)
-    }).catch((failure) => { if (!cancelled) setConnecting(failure) })
-    return () => { cancelled = true }
-  }, [fileParam, fileName, connectionTry, setConnection])
+      navigate("db")
+    } catch (failure) {
+      setConnecting(failure)
+    }
+  }
 
   const tables = useQuery({
     queryKey: ["dbTables", connectionId],
@@ -113,7 +119,15 @@ export function DbPage() {
     return <p role="status" className="p-6 text-sm text-muted-foreground">正在建立数据库连接…</p>
   }
   if (connecting) {
-    return <ErrorState error={connecting} onRetry={() => setConnectionTry((value) => value + 1)} />
+    return <ErrorState error={connecting} onRetry={() => void connectFile()} />
+  }
+  if (!connection && fileParam) {
+    if (selectedFile.isPending) return <ListSkeleton />
+    if (selectedFile.isError) return <ErrorState error={selectedFile.error} onRetry={() => void selectedFile.refetch()} />
+    return <div className="grid gap-4 p-6">
+      <p className="text-sm">连接 SQLite 文件「{fileName}」 · {formatSize(selectedFile.data.fileSize)}</p>
+      <div><Button onClick={() => void connectFile()}>连接</Button></div>
+    </div>
   }
   if (!connection) {
     return (
@@ -125,6 +139,7 @@ export function DbPage() {
   if (!entered) {
     return (
       <div className="h-full overflow-y-auto">
+        {fileParam && <p className="px-6 pt-6 text-sm">当前已有数据库连接，断开后可连接「{fileName}」。</p>}
         <DbConnectionCard info={connection} disconnecting={disconnecting} onUse={() => setEntered(true)} onDisconnect={() => void disconnect()} />
       </div>
     )
@@ -156,6 +171,12 @@ export function DbPage() {
           ))}
         </div>
       )}
+      <Button variant="ghost" size="sm" disabled={tables.isFetching || data.isFetching || status.isFetching || disconnecting} onClick={() => {
+        // 同步表列表、修改状态和当前数据，便于查看数据库中的最新内容。
+        void tables.refetch()
+        void status.refetch()
+        if (current) void data.refetch()
+      }}>刷新数据</Button>
       <Button variant="ghost" size="sm" disabled={disconnecting} onClick={() => void disconnect()}>断开连接</Button>
     </div>
   )
@@ -165,6 +186,8 @@ export function DbPage() {
       {modified && view === "backup" && (
         <p className="shrink-0 border-b px-3 py-2 text-xs text-muted-foreground">修改只作用于备份表，不影响原表。</p>
       )}
+      <p className="shrink-0 border-b px-3 py-2 text-xs text-muted-foreground">预览第一页，最多显示 50 行。</p>
+      {status.isError && <ErrorState error={status.error} onRetry={() => void status.refetch()} />}
       <div className="min-h-0 flex-1 overflow-auto p-3">
         {tables.isPending ? <ListSkeleton /> : tables.isError ? (
           <ErrorState error={tables.error} onRetry={() => void tables.refetch()} />
