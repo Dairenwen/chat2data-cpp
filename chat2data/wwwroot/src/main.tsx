@@ -1,8 +1,8 @@
 // 入口：启动流程、路由守卫、会话失效统一处理。
 import { QueryClientProvider } from "@tanstack/react-query"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { configureClient, errorMessage } from "./api/client"
+import { ApiError, configureClient, errorMessage } from "./api/client"
 import { users } from "./api/users"
 import { AuthPage } from "./AuthPage"
 import { AppShell } from "./components/AppShell"
@@ -40,6 +40,7 @@ function App() {
   const { route } = useHashRoute()
   const [booting, setBooting] = useState(Boolean(sessionId))
   const [bootError, setBootError] = useState("")
+  const logoutPending = useRef(false)
 
   // 启动时验证登录会话，再读取用户资料。
   const enter = useCallback(async (id: string, restore: boolean) => {
@@ -69,11 +70,20 @@ function App() {
 
   async function logout() {
     const id = useApp.getState().sessionId
+    if (!id || logoutPending.current) return
+    logoutPending.current = true
     try {
-      if (id) await users.logout(id)
-    } catch {
-      // 服务端退出失败时仍清除本地凭证，避免用户被卡在已登录界面。
+      await users.logout(id)
+    } catch (failure) {
+      // 会话已失效时可以结束本地登录，其他失败保留会话供用户重试。
+      if (!(failure instanceof ApiError && failure.kind === "session")) {
+        toast.error(`退出登录失败。${errorMessage(failure)}`)
+        return
+      }
+    } finally {
+      logoutPending.current = false
     }
+    if (useApp.getState().sessionId !== id) return
     clearAuth()
     useDb.getState().setConnection(null)
     queryClient.clear()

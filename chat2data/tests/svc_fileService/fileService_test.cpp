@@ -647,11 +647,20 @@ namespace
         SetIdentity(deletion);
         deletion.set_file_id(id);
         chat2Data::DeleteFileResponse deleted;
-        // 数据库服务不可达时，保留原件和删除中状态供重试。
+        // 数据库服务不可达时，文件仍可从列表找到，原件保留供用户重试。
         file_service.DeleteFile(nullptr, &deletion, &deleted, nullptr);
         EXPECT_EQ(deleted.error_code(), static_cast<int>(ErrorCode::FILE_DEPENDENCY_FAILED));
-        EXPECT_EQ(ReadRecord(id)->status, kFileDeleting);
+        const auto retained = ReadRecord(id);
+        ASSERT_TRUE(retained);
+        EXPECT_EQ(retained->status, kFileReady);
         EXPECT_EQ(originals.size(), 1U);
+        chat2Data::GetFileListRequest list;
+        SetIdentity(list);
+        chat2Data::GetFileListResponse listed;
+        file_service.GetFileList(nullptr, &list, &listed, nullptr);
+        ASSERT_EQ(listed.error_code(), 0) << listed.error_msg();
+        ASSERT_EQ(listed.result().file_list_size(), 1);
+        EXPECT_EQ(listed.result().file_list(0).file_id(), id);
 
         DBServiceImpl db_service(db);
         brpc::Server db_server;

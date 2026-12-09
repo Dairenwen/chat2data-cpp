@@ -453,7 +453,8 @@ namespace chat2data
         // 如果还在上传中则拒绝删除，避免清理正在上传的原件
         if (file->status == kFileUploading)
             throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_BUSY);
-        if (file->status != kFileDeleting)
+        const bool started_deleting = file->status != kFileDeleting;
+        if (started_deleting)
         {
             CheckReady(*file, context.user_id);
             // 持有文件行锁时清缓存，防止读请求回填已有就绪状态。
@@ -469,16 +470,37 @@ namespace chat2data
             _downstream->DeleteFileChatSessions(*file);
             _downstream->DropTableExcel(context, *file);
         }
-        else if (_downstream->HasSQLiteFileConnections(*file))
+        else
         {
-            // SQLite 仍被连接使用，恢复就绪后允许用户断开连接再重试。
-            auto restore = operation.Begin();
-            file = FindOwned(context.user_id, file_id);
-            file->status = kFileReady;
-            _data.Update(*file);
-            ClearCache(file_id);
-            restore.commit();
-            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_SQLITE_IN_USE);
+            // 为防止数据库子服务离线时查询失败，状态标记为删除中无法显示在列表中，若查询失败则恢复就绪状态供用户重试。
+            const auto restore_ready = [&]
+            {
+                auto restore = operation.Begin();
+                auto current = FindOwned(context.user_id, file_id);
+                current->status = kFileReady;
+                _data.Update(*current);
+                ClearCache(file_id);
+                restore.commit();
+            };
+
+            bool in_use;
+
+            try
+            {
+                in_use = _downstream->HasSQLiteFileConnections(*file);
+            }
+            catch (const chat2data::Chat2DataException &error)
+            {
+                // 本次从就绪开始删除，查询失败时原件尚未清理，恢复就绪供用户从列表重试。
+                if (started_deleting && error.Code() == chat2data::ErrorCode::FILE_DEPENDENCY_FAILED)
+                    restore_ready();
+                throw;
+            }
+            if (in_use)
+            {
+                restore_ready();
+                throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_SQLITE_IN_USE);
+            }
         }
         // 删除 FastDFS 原件
         if (!_storage.remove(*file->fdfsFileId))

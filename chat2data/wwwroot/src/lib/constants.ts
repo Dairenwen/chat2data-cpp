@@ -1,5 +1,5 @@
 // 集中定义可调常量。
-export const storageKey = { session: "chat2data.session", theme: "chat2data.theme" } as const
+export const storageKey = { session: "chat2data.session", theme: "chat2data.theme", dbConnection: "chat2data.dbConnection" } as const
 
 // 验证码重发冷却与连续输错上限（前端处理）。
 export const resendCooldownMs = 60_000

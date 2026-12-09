@@ -1,7 +1,7 @@
 // Excel 两步上传：同一文件失败重试时沿用已登记的 fileId。
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ApiError } from "../api/client"
-import { type ExcelPreview, files } from "../api/files"
+import { type ExcelPreview, fileError, files } from "../api/files"
 import { excelExt, uploadMaxBytes } from "../lib/constants"
 import { queryClient } from "../lib/query"
 
@@ -57,8 +57,10 @@ export function useUpload(onReady: (result: UploadResult, file: File, signal: Ab
             if (value >= 100) setStage("parsing")
           }, abort.signal)
         } catch (failure) {
-          // 上次响应丢失时，服务端用 203 表示同一 fileId 已上传完成。
-          if (!(failure instanceof ApiError && failure.code === 203)) throw failure
+          if (!(failure instanceof ApiError)) throw failure
+          // 登记过期时保留选中的文件，下次重试重新登记。已上传的文件直接预览。
+          if (failure.code === fileError.uploadExpired) current.fileId = ""
+          if (failure.code !== fileError.alreadyUploaded) throw failure
         }
         current.uploaded = true
         void queryClient.invalidateQueries({ queryKey: ["files"] })

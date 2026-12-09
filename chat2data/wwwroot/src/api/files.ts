@@ -1,6 +1,8 @@
 // 文件接口：字段以接口设计 1.3 节为准。
 import { ApiError, getSessionId, newRequestId, parseReply, request, requestBlob, transportError } from "./client"
 
+export const fileError = { alreadyUploaded: 203, uploadExpired: 204 } as const
+
 export type FileItem = { fileId: string; fileName: string; fileSize: number; uploadTime: number }
 
 export type FileInfo = FileItem & { fileExt: string }

@@ -1,5 +1,11 @@
 // 数据库接口：字段以接口设计 1.4 节为准，仅支持 MySQL 和 SQLite。
-import { request } from "./client"
+import { ApiError, request } from "./client"
+
+const connectionUnavailable = 301
+
+export function isConnectionUnavailable(error: unknown) {
+  return error instanceof ApiError && error.code === connectionUnavailable
+}
 
 export type MySqlConfig = {
   host: string
