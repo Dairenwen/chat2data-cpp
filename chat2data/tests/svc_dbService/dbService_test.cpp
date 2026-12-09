@@ -103,7 +103,7 @@ namespace chat2data
                                              const std::string &user, const std::string &file)
                 {
                     EXPECT_EQ("request", request);
-                    EXPECT_EQ("session", session);
+                    EXPECT_EQ(identity.session, session);
                     EXPECT_EQ("owner", user);
                     EXPECT_EQ("sqlite-file", file);
                     EXPECT_TRUE(business->Connections().IsSQLiteInUse(file));
@@ -173,6 +173,38 @@ namespace chat2data
             EXPECT_EQ(ErrorCode::DB_SQLITE_DOWNLOAD_FAILED, ErrorFrom([&]
                                                                       { Connect(); }));
             EXPECT_FALSE(business->Connections().IsSQLiteInUse(identity.file));
+        }
+
+        TEST_F(DBSQLite, LogoutCleansOnlyTheSelectedSession)
+        {
+            // 同一用户在两个会话中打开同一个文件，并在第一个会话建立工作副本。
+            const auto first = Connect();
+            business->ExecuteSQL(first, "UPDATE items SET name='changed' WHERE id=1", {});
+            identity.session = "other-session";
+            const auto second = Connect(true);
+            const auto first_directory = business->Connections().Acquire(first.connection, first.user)->directory;
+            const auto second_directory = business->Connections().Acquire(second.connection, second.user)->directory;
+
+            DBServiceImpl service(*business);
+            chat2Data::DeleteUserAllConnRequest request;
+            request.set_request_id("logout");
+            request.set_user_id(first.user);
+            request.set_session_id(first.session);
+            chat2Data::DeleteUserAllConnResponse response;
+            service.DeleteUserAllConn(nullptr, &request, &response, nullptr);
+            ASSERT_EQ(0, response.error_code()) << response.error_msg();
+            EXPECT_FALSE(std::filesystem::exists(first_directory));
+            EXPECT_EQ(ErrorCode::DB_CONNECTION_UNAVAILABLE, ErrorFrom([&] { business->ListTables(first); }));
+            EXPECT_TRUE(std::filesystem::exists(second_directory));
+            EXPECT_TRUE(business->Connections().IsSQLiteInUse(identity.file));
+            EXPECT_FALSE(business->ListTables(second).empty());
+
+            // 留空仍按用户回收。最后一个连接关闭后，释放文件占用。
+            request.clear_session_id();
+            service.DeleteUserAllConn(nullptr, &request, &response, nullptr);
+            ASSERT_EQ(0, response.error_code()) << response.error_msg();
+            EXPECT_FALSE(business->Connections().IsSQLiteInUse(identity.file));
+            EXPECT_TRUE(std::filesystem::is_empty(directory / "state" / "sqlite"));
         }
 
         TEST_F(DBSQLite, BackupConstraintsIsolationAndRollback)
@@ -445,6 +477,7 @@ namespace chat2data
             first.chat.clear();
             first.connection = business->ConnectMySQL(first, config);
             auto second = first;
+            second.session = "other-session";
             second.connection = business->ConnectMySQL(second, config);
 
             EXPECT_EQ(std::vector<std::string>{"orders"}, business->ListTables(first));
@@ -475,7 +508,7 @@ namespace chat2data
             EXPECT_EQ(4, std::get<std::int64_t>(original.rows.front()[2]));
             EXPECT_EQ("B", std::get<std::string>(original.rows.back()[1]));
 
-            business->Connections().Disconnect(first.connection, first.user);
+            business->Connections().DeleteUser(first.user, first.session);
             EXPECT_EQ(ErrorCode::DB_CONNECTION_UNAVAILABLE, ErrorFrom([&]
                                                                       { business->ListTables(first); }));
             EXPECT_EQ(std::vector<std::string>{"orders"}, business->ListTables(second));

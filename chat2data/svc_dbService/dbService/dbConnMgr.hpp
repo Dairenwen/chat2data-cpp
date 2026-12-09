@@ -152,8 +152,9 @@ namespace chat2data
         void Disconnect(const std::string &id, const std::string &user);
         /**
          * @brief 批量关闭指定用户的普通连接。
+         * @param session 指定登录会话时，仅关闭该会话建立的连接。
          */
-        void DeleteUser(const std::string &user);
+        void DeleteUser(const std::string &user, const std::string &session = {});
         /**
          * @brief 查询文件是否有正在建立、使用或清理的 SQLite 连接。
          */

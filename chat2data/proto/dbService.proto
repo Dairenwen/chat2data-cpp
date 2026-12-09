@@ -325,16 +325,15 @@ message DropTableExcelResponse {
   string error_msg  = 3;  // 错误描述，成功时为空。
 }
 
-// 内部资源回收调用方按用户清理普通连接，默认连接随数据库服务退出释放。
 message DeleteUserAllConnRequest {
   string request_id = 1; // 请求 ID。
-  string session_id = 2; // 发起清理的登录会话 ID，内部生命周期清理可为空。
+  string session_id = 2; // 非空时只清理该会话创建的连接，留空时清理该用户的全部普通连接。
   string user_id    = 3;    // 可信调用方指定的目标用户 ID。
 }
 
 message DeleteUserAllConnResponse {
   string request_id = 1; // 对应的请求 ID。
-  int32  error_code = 2;  // 业务错误码，0 表示目标用户的普通连接已清理完成。
+  int32  error_code = 2;  // 业务错误码，0 表示指定范围内的普通连接已清理完成。
   string error_msg  = 3;  // 错误描述，成功时为空。
 }
 
@@ -376,7 +375,7 @@ service DatabaseService {
   rpc ImportExcelData(ImportExcelDataRequest) returns (ImportExcelDataResponse);
   // 清理指定文件和原件批次的动态表及备份。
   rpc DropTableExcel(DropTableExcelRequest) returns (DropTableExcelResponse);
-  // 清理指定用户的普通数据库连接。
+  // 清理指定用户或登录会话的普通数据库连接。
   rpc DeleteUserAllConn(DeleteUserAllConnRequest) returns (DeleteUserAllConnResponse);
   // 查询本节点的 SQLite 文件占用，供文件子服务删除原件前调用。
   rpc IsSQLiteFileInUse(IsSQLiteFileInUseRequest) returns (IsSQLiteFileInUseResponse);

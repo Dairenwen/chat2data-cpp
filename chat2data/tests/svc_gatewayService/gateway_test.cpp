@@ -18,12 +18,14 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
 #include <exception>
+#include <future>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -424,17 +426,31 @@ namespace
     // 固定登录会话，供下游 RPC 核对网关转发的用户身份。
     class TestUserService final : public chat2Data::UserService
     {
+    public:
+        bool LoggedOut() const { return _logged_out.load(); }
+
+    private:
         void IsSessionValid(google::protobuf::RpcController *, const chat2Data::IsSessionValidRequest *request,
                             chat2Data::IsSessionValidResponse *response, google::protobuf::Closure *done) override
         {
             brpc::ClosureGuard guard(done);
             response->set_request_id(request->request_id());
-            if (request->session_id() == kTestSession)
+            if (request->session_id() == kTestSession && !LoggedOut())
             {
                 response->set_valid(true);
                 response->set_user_id(kTestUser);
             }
         }
+        void Logout(google::protobuf::RpcController *, const chat2Data::LogoutRequest *request,
+                    chat2Data::LogoutResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            EXPECT_EQ(request->session_id(), kTestSession);
+            _logged_out.store(true);
+            response->set_request_id(request->request_id());
+        }
+
+        std::atomic<bool> _logged_out{false};
     };
 
     class FileTestService final : public chat2Data::FileService
@@ -617,6 +633,12 @@ namespace
     // 按数据库接口返回固定数据，核对网关写入的身份和业务字段。
     class DatabaseTestService final : public chat2Data::DatabaseService
     {
+    public:
+        explicit DatabaseTestService(const TestUserService &user) : _user(user) {}
+        bool WaitForConnect() { return _connect_started.get_future().wait_for(5s) == std::future_status::ready; }
+        bool ClosedRacingConnection() const { return _closed_racing_connection.load(); }
+
+    private:
         template <typename Request, typename Response>
         static void SetReply(const Request &request, Response &response)
         {
@@ -649,6 +671,12 @@ namespace
                 EXPECT_TRUE(database.has_sqlite_config());
                 EXPECT_EQ(database.sqlite_config().file_id(), kSQLiteId);
                 EXPECT_FALSE(database.sqlite_config().readonly());
+            }
+            if (request->request_id() == "connect-racing-logout")
+            {
+                _connect_started.set_value();
+                // 模拟建连请求已鉴权，但在退出清理完成后才返回连接 ID。
+                EXPECT_EQ(_logout_cleaned.get_future().wait_for(5s), std::future_status::ready);
             }
             response->mutable_result()->set_connection_id(kDbConnection);
         }
@@ -705,13 +733,29 @@ namespace
             brpc::ClosureGuard guard(done);
             SetReply(*request, *response);
             EXPECT_EQ(request->connection_id(), kDbConnection);
+            if (request->request_id() == "connect-racing-logout")
+                _closed_racing_connection.store(true);
         }
+
+        void DeleteUserAllConn(google::protobuf::RpcController *, const chat2Data::DeleteUserAllConnRequest *request,
+                               chat2Data::DeleteUserAllConnResponse *response, google::protobuf::Closure *done) override
+        {
+            brpc::ClosureGuard guard(done);
+            SetReply(*request, *response);
+            EXPECT_EQ(request->request_id(), "logout");
+            EXPECT_TRUE(_user.LoggedOut());
+            _logout_cleaned.set_value();
+        }
+
+        const TestUserService &_user;
+        std::promise<void> _connect_started, _logout_cleaned;
+        std::atomic<bool> _closed_racing_connection{false};
     };
 
     TEST(GatewayDatabaseTest, RelaysConnectionTableAndStatusRequests)
     {
         TestUserService user;
-        DatabaseTestService database;
+        DatabaseTestService database(user);
         brpc::Server rpc;
         ASSERT_EQ(rpc.AddService(&user, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
         ASSERT_EQ(rpc.AddService(&database, brpc::SERVER_DOESNT_OWN_SERVICE), 0);
@@ -820,6 +864,20 @@ namespace
         ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(tables("tables-closed"), "tables-closed",
                                                 ErrorCode::DB_CONNECTION_UNAVAILABLE, 200, body));
         EXPECT_EQ(body["errorMsg"].asString(), "连接已断开");
+
+        // 建连与退出交叠时，退出回收必须先撤销会话，随后完成的建连也应释放。
+        fields["requestId"] = "connect-racing-logout";
+        fields["sessionId"] = kTestSession;
+        auto opening = std::async(std::launch::async, [&]
+                                  {
+            httplib::Client concurrent("127.0.0.1", port);
+            concurrent.set_read_timeout(12, 0);
+            return concurrent.Post("/api/db/connect", Json::writeString(Json::StreamWriterBuilder{}, fields), "application/json"); });
+        ASSERT_TRUE(database.WaitForConnect());
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/user/logout", "logout", {}), "logout", ErrorCode::SUCCESS, 200, body));
+        ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(opening.get(), "connect-racing-logout",
+                                                ErrorCode::USER_SESSION_NOT_FOUND, 401, body));
+        EXPECT_TRUE(database.ClosedRacingConnection());
     }
 
     TEST(GatewayDiscoveryTest, DiscoversExistingAndNewNodesAndTheirRemoval)

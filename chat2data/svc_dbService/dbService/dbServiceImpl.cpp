@@ -452,7 +452,7 @@ namespace chat2data
                 CheckId(request->user_id(), 32);
                 if (!request->session_id().empty())
                     CheckId(request->session_id());
-                _business.Connections().DeleteUser(request->user_id()); });
+                _business.Connections().DeleteUser(request->user_id(), request->session_id()); });
     }
 
     void DBServiceImpl::IsSQLiteFileInUse(google::protobuf::RpcController *, const chat2Data::IsSQLiteFileInUseRequest *request,

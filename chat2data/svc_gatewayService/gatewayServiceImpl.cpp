@@ -31,6 +31,8 @@ namespace chat2data
         using chat2Data::UserService_Stub;
         using chat2data::Utils;
 
+        constexpr int kConnectionCleanupTimeoutMs = 5000; // 退出登录或断开连接时等待数据库服务清理资源时间
+
         // 构造 HTTP JSON 响应的公共字段
         Json::Value ReplyFields(const std::string &request_id, int code, const std::string &message)
         {
@@ -253,21 +255,11 @@ namespace chat2data
         template <typename Request, typename Response>
         using DatabaseMethod = void (DatabaseService_Stub::*)(google::protobuf::RpcController *, const Request *, Response *, google::protobuf::Closure *);
 
-        // 使用鉴权得到的用户 ID 调用数据库节点。业务失败沿用数据库服务的错误响应
+        // 转发已填入可信用户身份的数据库请求，业务失败沿用数据库服务的错误响应。
         template <typename Request, typename Response>
-        bool CallDatabase(SvcChannels &channels, httplib::Response &response, Request &request, bool has_fields, DatabaseMethod<Request, Response> method, Response &result)
+        bool CallTrustedDatabase(SvcChannels &channels, httplib::Response &response, const Request &request, DatabaseMethod<Request, Response> method, Response &result, int timeout_ms = -1)
         {
             const auto &request_id = request.request_id();
-            if (request_id.empty() || request.session_id().empty() || !has_fields)
-            {
-                ReplyError(response, 400, request_id, ErrorCode::DB_INVALID_INPUT);
-                return false;
-            }
-
-            std::string user_id;
-            if (!ReadAuthorizedUser(channels, request_id, request.session_id(), response, user_id))
-                return false;
-            request.set_user_id(std::move(user_id));
             const auto channel = channels.getNode(FLAGS_db_service);
             if (!channel)
             {
@@ -275,8 +267,9 @@ namespace chat2data
                 return false;
             }
 
-            // 每个请求发出一次，建连和断连的重试由调用方决定。
             brpc::Controller controller;
+            if (timeout_ms > 0)
+                controller.set_timeout_ms(timeout_ms);
             controller.set_max_retry(0);
             DatabaseService_Stub database(channel.get());
             (database.*method)(&controller, &request, &result, nullptr);
@@ -292,6 +285,24 @@ namespace chat2data
                 return false;
             }
             return true;
+        }
+
+        // HTTP 数据库接口先校验登录会话，再转发请求
+        template <typename Request, typename Response>
+        bool CallDatabase(SvcChannels &channels, httplib::Response &response, Request &request, bool has_fields, DatabaseMethod<Request, Response> method, Response &result)
+        {
+            const auto &request_id = request.request_id();
+            if (request_id.empty() || request.session_id().empty() || !has_fields)
+            {
+                ReplyError(response, 400, request_id, ErrorCode::DB_INVALID_INPUT);
+                return false;
+            }
+
+            std::string user_id;
+            if (!ReadAuthorizedUser(channels, request_id, request.session_id(), response, user_id))
+                return false;
+            request.set_user_id(std::move(user_id));
+            return CallTrustedDatabase(channels, response, request, method, result);
         }
 
         template <typename Request, typename Response>
@@ -710,8 +721,41 @@ namespace chat2data
         chat2Data::LogoutRequest rpc;
         rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
         rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
-        // Logout 需要校验会话是否有效，因此传入 session_id
-        ForwardUser<chat2Data::LogoutRequest, chat2Data::LogoutResponse>(*_channels, response, rpc, !rpc.session_id().empty(), &UserService_Stub::Logout, nullptr, &rpc.session_id());
+        if (rpc.request_id().empty() || rpc.session_id().empty())
+        {
+            ReplyError(response, 400, rpc.request_id(), ErrorCode::USER_INVALID_INPUT);
+            return;
+        }
+
+        const auto channel = _channels->getNode(FLAGS_user_service);
+        if (!channel)
+        {
+            ReplyError(response, 503, rpc.request_id(), ErrorCode::GATEWAY_USER_RPC_FAILED);
+            return;
+        }
+
+        // 先取得可信用户身份，再撤销会话，最后回收该会话建立的连接。
+        UserService_Stub user(channel.get());
+        std::string user_id;
+        if (!AuthorizeUser(user, rpc.request_id(), rpc.session_id(), response, &user_id))
+            return;
+
+        chat2Data::LogoutResponse result;
+        if (!CallUser(user, &UserService_Stub::Logout, rpc, result, response))
+            return;
+        if (result.error_code() == static_cast<int>(ErrorCode::SUCCESS))
+        {
+            chat2Data::DeleteUserAllConnRequest cleanup;
+            cleanup.set_request_id(rpc.request_id());
+            cleanup.set_user_id(std::move(user_id));
+            cleanup.set_session_id(rpc.session_id());
+            chat2Data::DeleteUserAllConnResponse cleaned;
+            httplib::Response cleanup_response;
+            // 已撤销的会话保持退出成功，未确认的连接交给数据库服务定时回收
+            if (!CallTrustedDatabase(*_channels, cleanup_response, cleanup, &DatabaseService_Stub::DeleteUserAllConn, cleaned, kConnectionCleanupTimeoutMs))
+                WRN("退出后数据库资源清理未确认，请求 ID {}，状态 {}，数据库错误码 {}", rpc.request_id(), cleanup_response.status, cleaned.error_code());
+        }
+        Reply(response, 200, rpc.request_id(), result.error_code(), result.error_msg());
     }
 
     void GatewayServiceImpl::GetUserInfo(const httplib::Request &request, httplib::Response &response)
@@ -843,7 +887,26 @@ namespace chat2data
         rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
         rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
         const bool has_config = ReadDatabaseConfig(body["database"], *rpc.mutable_database());
-        ForwardDatabase(*_channels, response, rpc, has_config, &DatabaseService_Stub::ConnectDatabase, DatabaseConnectionResult);
+        chat2Data::ConnectDatabaseResponse result;
+        if (!CallDatabase(*_channels, response, rpc, has_config, &DatabaseService_Stub::ConnectDatabase, result))
+            return;
+
+        // 会话可能在建连期间退出。返回连接 ID 前复查，失败时释放刚建立的连接。
+        std::string user_id;
+        if (!ReadAuthorizedUser(*_channels, rpc.request_id(), rpc.session_id(), response, user_id))
+        {
+            chat2Data::DisconnectDatabaseRequest cleanup;
+            cleanup.set_request_id(rpc.request_id());
+            cleanup.set_session_id(rpc.session_id());
+            cleanup.set_user_id(rpc.user_id());
+            cleanup.set_connection_id(result.result().connection_id());
+            chat2Data::DisconnectDatabaseResponse closed;
+            httplib::Response cleanup_response;
+            if (!CallTrustedDatabase(*_channels, cleanup_response, cleanup, &DatabaseService_Stub::DisconnectDatabase, closed, kConnectionCleanupTimeoutMs))
+                WRN("建连后的数据库资源清理未确认，请求 ID {}，状态 {}，数据库错误码 {}", rpc.request_id(), cleanup_response.status, closed.error_code());
+            return;
+        }
+        Reply(response, 200, rpc.request_id(), result.error_code(), result.error_msg(), DatabaseConnectionResult(result));
     }
 
     void GatewayServiceImpl::ListDatabaseTables(const httplib::Request &request, httplib::Response &response)

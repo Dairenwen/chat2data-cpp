@@ -641,7 +641,7 @@ namespace
         DBBusiness db([&factory](const DBConfig &config) { return factory.createDatabase(config); },
                       std::move(files), directory.path / "state", "test-node", config, 100, DBLimits{});
         const DBContext context{"sqlite-connect", "file-test-session", kOwner, {}, id, {}};
-        const auto connection = db.ConnectSQLite(context, true);
+        ASSERT_FALSE(db.ConnectSQLite(context, true).empty());
 
         chat2Data::DeleteFileRequest deletion;
         SetIdentity(deletion);
@@ -659,12 +659,23 @@ namespace
         ASSERT_EQ(db_server.Start(0, nullptr), 0);
         channels->addNode("dbService", "127.0.0.1:" + std::to_string(db_server.listen_address().port));
 
-        // 恢复查询后，已连接的文件暂缓删除。断开后重试应清理原件和记录。
+        // 恢复查询后，已连接的文件暂缓删除。退出会话释放连接后可删除文件。
         file_service.DeleteFile(nullptr, &deletion, &deleted, nullptr);
         EXPECT_EQ(deleted.error_code(), static_cast<int>(ErrorCode::FILE_SQLITE_IN_USE));
         EXPECT_EQ(ReadRecord(id)->status, kFileReady);
         EXPECT_EQ(originals.size(), 1U);
-        db.Connections().Disconnect(connection, kOwner);
+        chat2Data::DeleteUserAllConnRequest cleanup;
+        cleanup.set_request_id("logout");
+        cleanup.set_user_id(context.user);
+        cleanup.set_session_id(context.session);
+        chat2Data::DeleteUserAllConnResponse cleaned;
+        brpc::Controller controller;
+        const auto db_channel = channels->getNode("dbService");
+        ASSERT_TRUE(db_channel);
+        chat2Data::DatabaseService_Stub(db_channel.get()).DeleteUserAllConn(&controller, &cleanup, &cleaned, nullptr);
+        ASSERT_FALSE(controller.Failed()) << controller.ErrorText();
+        ASSERT_EQ(cleaned.error_code(), 0) << cleaned.error_msg();
+        EXPECT_FALSE(db.Connections().IsSQLiteInUse(id));
         file_service.DeleteFile(nullptr, &deletion, &deleted, nullptr);
         EXPECT_EQ(deleted.error_code(), 0) << deleted.error_msg();
         EXPECT_FALSE(ReadRecord(id));

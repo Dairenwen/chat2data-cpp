@@ -230,13 +230,13 @@ namespace chat2data
         return result;
     }
 
-    void DBConnMgr::DeleteUser(const std::string &user)
+    void DBConnMgr::DeleteUser(const std::string &user, const std::string &session)
     {
         bool complete = true;
         for (const auto &connection : Snapshot())
         {
-            // 关闭指定用户的普通连接，Excel 默认连接不受影响
-            if (connection->id != DBConnMgr::kExcelConnection && connection->user == user)
+            // 退出登录时按会话回收，Excel 默认连接保留。
+            if (connection->id != DBConnMgr::kExcelConnection && connection->user == user && (session.empty() || connection->session == session))
                 complete = Close(connection) && complete;
         }
         if (!complete)
