@@ -1,0 +1,250 @@
+syntax = "proto3";
+package chat2Data;
+option cc_generic_services = true;
+
+// 聊天会话的场景在创建时确定。网关对应 excel、db 和 plain。
+enum AIChatSessionType {
+  AI_CHAT_SESSION_TYPE_UNSPECIFIED = 0;
+  AI_CHAT_SESSION_TYPE_EXCEL = 1;
+  AI_CHAT_SESSION_TYPE_DB = 2;
+  AI_CHAT_SESSION_TYPE_PLAIN = 3;
+}
+
+// 默认发送对话消息。邮件操作来自用户显式选择。
+enum AIMessageAction {
+  AI_MESSAGE_ACTION_CHAT = 0;
+  AI_MESSAGE_ACTION_SEND_LATEST_RESULT_EMAIL = 1;
+}
+
+// 模型目录公开给前端的字段。
+message AIModelSummary {
+  string model_config_id = 1; // 服务端配置 ID，同名模型以此区分。
+  string model_name = 2;      // 展示名称。
+  string model_desc = 3;
+}
+
+message GetModelsRequest {
+  string request_id = 1;
+  string session_id = 2; // 当前登录会话 ID。
+  string user_id = 3;    // 网关鉴权取得的用户 ID。
+}
+
+message GetModelsResult {
+  repeated AIModelSummary model_list = 1;
+}
+
+message GetModelsResponse {
+  string request_id = 1;
+  int32 error_code = 2;
+  string error_msg = 3;
+  GetModelsResult result = 4;
+}
+
+message CreateChatSessionRequest {
+  string request_id = 1;
+  string session_id = 2;
+  string user_id = 3;
+  string model_config_id = 4;
+  AIChatSessionType session_type = 5;
+  string title = 6; // 空值由首条完成的对话补齐标题。
+}
+
+message CreateChatSessionResult {
+  string chat_session_id = 1; // ModelBridge 生成的完整业务会话 ID。
+  string model_config_id = 2;
+  string model_name = 3;
+}
+
+message CreateChatSessionResponse {
+  string request_id = 1;
+  int32 error_code = 2;
+  string error_msg = 3;
+  CreateChatSessionResult result = 4;
+}
+
+// 列表时间为 Unix 毫秒，消息数只包含用户可见的消息。
+message AIChatSessionSummary {
+  string chat_session_id = 1;
+  string model_name = 2;
+  string title = 3;
+  int64 created_at = 4;
+  int64 updated_at = 5;
+  uint32 message_count = 6;
+  string first_user_message_content = 7; // 首条用户消息前 20 个 Unicode 字符。
+  AIChatSessionType session_type = 8;
+}
+
+message GetSessionsRequest {
+  string request_id = 1;
+  string session_id = 2;
+  string user_id = 3;
+}
+
+message GetSessionsResult {
+  repeated AIChatSessionSummary chat_session_lists = 1;
+}
+
+message GetSessionsResponse {
+  string request_id = 1;
+  int32 error_code = 2;
+  string error_msg = 3;
+  GetSessionsResult result = 4;
+}
+
+enum AIChartType {
+  AI_CHART_TYPE_UNSPECIFIED = 0;
+  AI_CHART_TYPE_BAR = 1;
+  AI_CHART_TYPE_PIE = 2;
+}
+
+message AIChartPoint {
+  string name = 1;
+  double value = 2;
+}
+
+message AIChart {
+  AIChartType type = 1;
+  string title = 2;
+  repeated AIChartPoint data = 3; // 由本轮 SQL 的实际结果生成。
+}
+
+message AIAnalysisResult {
+  repeated AIChart charts = 1;
+}
+
+// 历史接口只返回用户和助手可见内容。
+message AIHistoryMessage {
+  string id = 1;
+  string role = 2; // user 或 assistant。
+  string content = 3;
+  int64 timestamp = 4; // Unix 毫秒。
+  AIAnalysisResult analysis_result = 5; // 仅成功的数据分析回答携带。
+}
+
+message GetSessionHistoryRequest {
+  string request_id = 1;
+  string session_id = 2;
+  string user_id = 3;
+  string chat_session_id = 4;
+}
+
+message GetSessionHistoryResult {
+  repeated AIHistoryMessage message_list = 1;
+  string file_id = 2; // Excel 关联的业务文件 ID，可为空。
+  AIChatSessionType session_type = 3;
+  string db_connection_info = 4; // 仅含已核实的表名，用于历史展示。
+}
+
+message GetSessionHistoryResponse {
+  string request_id = 1;
+  int32 error_code = 2;
+  string error_msg = 3;
+  GetSessionHistoryResult result = 4;
+}
+
+message DeleteSessionRequest {
+  string request_id = 1;
+  string session_id = 2;
+  string user_id = 3;
+  string chat_session_id = 4;
+}
+
+message DeleteSessionResponse {
+  string request_id = 1;
+  int32 error_code = 2;
+  string error_msg = 3;
+}
+
+// 文件子服务在确认 Excel 文件归属后调用。
+message UpdateSessionFileRequest {
+  string request_id = 1;
+  string user_id = 2;
+  string chat_session_id = 3;
+  string file_id = 4;
+}
+
+message UpdateSessionFileResponse {
+  string request_id = 1;
+  int32 error_code = 2;
+  string error_msg = 3;
+}
+
+// 文件进入删除中后，按文件清理该用户关联的全部会话和消息。
+message DeleteFileChatSessionsRequest {
+  string request_id = 1;
+  string user_id = 2;
+  string file_id = 3;
+}
+
+message DeleteFileChatSessionsResponse {
+  string request_id = 1;
+  int32 error_code = 2;
+  string error_msg = 3;
+}
+
+message AIExcelChatContext {
+  string file_id = 1; // 可选，提供时与已关联的文件核对。
+}
+
+message AIDatabaseChatContext {
+  string connection_id = 1; // 当前有效的连接 ID。
+  string table_name = 2;    // 本轮选定的单张表。
+}
+
+message SendMessageRequest {
+  string request_id = 1;
+  string session_id = 2;
+  string user_id = 3;
+  string chat_session_id = 4;
+  string message = 5; // 对话时为用户原文，邮件操作时留空。
+  AIMessageAction action = 6;
+  oneof context {
+    AIExcelChatContext excel = 7;
+    AIDatabaseChatContext database = 8;
+  }
+}
+
+// 仅用于 brpc 消息流的建立结果。
+message SendMessageResponse {
+  string request_id = 1;
+  int32 error_code = 2;
+  string error_msg = 3;
+}
+
+message AIStreamCompleted {
+  string assistant_message_id = 1; // 已保存的助手消息 ID，邮件操作时留空。
+}
+
+message AIStreamError {
+  int32 error_code = 1;
+  string error_msg = 2;
+}
+
+// 每条 brpc Stream 消息承载一帧，成功和失败均有明确终止帧。
+message SendMessageFrame {
+  oneof payload {
+    string content = 1;
+    AIAnalysisResult analysis_result = 2;
+    AIStreamCompleted completed = 3;
+    AIStreamError error = 4;
+  }
+}
+
+service AIService {
+  // 供网关获取可用模型。
+  rpc GetModels(GetModelsRequest) returns (GetModelsResponse);
+  // 供网关新建会话。
+  rpc CreateSession(CreateChatSessionRequest) returns (CreateChatSessionResponse);
+  // 供网关查询用户会话。
+  rpc GetSessions(GetSessionsRequest) returns (GetSessionsResponse);
+  // 供网关读取指定会话的可见历史。
+  rpc GetSessionHistory(GetSessionHistoryRequest) returns (GetSessionHistoryResponse);
+  // 供网关删除指定会话。
+  rpc DeleteSession(DeleteSessionRequest) returns (DeleteSessionResponse);
+  // 供文件子服务绑定 Excel 文件。
+  rpc UpdateSessionFile(UpdateSessionFileRequest) returns (UpdateSessionFileResponse);
+  // 供文件子服务清理被删除文件关联的会话。
+  rpc DeleteFileChatSessions(DeleteFileChatSessionsRequest) returns (DeleteFileChatSessionsResponse);
+  // 使用普通 RPC 建立 brpc Stream，后续发送 SendMessageFrame。
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+}
