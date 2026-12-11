@@ -10,10 +10,10 @@ enum AIChatSessionType {
   AI_CHAT_SESSION_TYPE_PLAIN = 3;
 }
 
-// 默认发送对话消息。邮件操作来自用户显式选择。
+// 默认发送对话消息，结果邮件可由对话中的工具调用触发。
 enum AIMessageAction {
   AI_MESSAGE_ACTION_CHAT = 0;
-  AI_MESSAGE_ACTION_SEND_LATEST_RESULT_EMAIL = 1;
+  AI_MESSAGE_ACTION_SEND_LATEST_RESULT_EMAIL = 1; // 保留原邮件动作编号。
 }
 
 // 模型目录公开给前端的字段。
@@ -196,7 +196,7 @@ message SendMessageRequest {
   string session_id = 2;
   string user_id = 3;
   string chat_session_id = 4;
-  string message = 5; // 对话时为用户原文，邮件操作时留空。
+  string message = 5; // 用户原文，包含通过对话提出的邮件发送要求。
   AIMessageAction action = 6;
   oneof context {
     AIExcelChatContext excel = 7;
@@ -212,7 +212,7 @@ message SendMessageResponse {
 }
 
 message AIStreamCompleted {
-  string assistant_message_id = 1; // 已保存的助手消息 ID，邮件操作时留空。
+  string assistant_message_id = 1; // 已保存的助手消息 ID，仅发送邮件时留空。
 }
 
 message AIStreamError {
