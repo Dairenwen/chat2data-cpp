@@ -78,11 +78,11 @@
 1. 用户在聊天中输入「把最近的分析发到我的邮箱」，沿用普通 `SendMessage`。AI 子服务在处理邮件的本轮 Provider 上通过 `LLMProvider::setTools` 注册无参数工具 `send_latest_analysis_email`，由模型决定是否调用。
 2. 单独请求发邮件时，工具读取当前会话最近一条已保存的分析，省略连接和表查询。同一条消息要求「分析完再发」时，先完成并保存本轮分析，再进入工具调用阶段，本次邮件使用刚保存的结果。SQL 计划和总结阶段保持原有的工具配置。
 3. ModelBridge 调用注册工具的 `Tool::execute`。AI 核对会话归属，缺少已保存分析时返回工具错误。通过 `UserService.GetUserInfo(session_id)` 核对用户 ID，并使用其注册邮箱作为唯一的 `to_email`。会话标题用作 `subject`，已保存的可见分析转成 HTML `content`，连同 `request_id` 传给 `NotifyService.SendEmail`。
-4. 同一轮最多发起一次通知 RPC。重复调用返回本轮已有结果。工具将实际投递状态返回给模型，AI 通过当前消息流反馈，投递超时且结果未知时提示先核对邮箱。邮件状态只用于本次回复。仅发邮件时，完成帧的 `assistant_message_id` 留空。 [原设计中的投递规则](../../docs/AI子服务.md#43-发送结果邮件) · [ModelBridge 工具接口](../../../../libSource/ModelBridge/SDK/include/LLMProvider.hpp) · [通知 RPC](../../proto/notifyService.proto)
+4. 同一轮最多发起一次通知 RPC，重复调用复用首次结果。工具开始和结果用同一 ID 发送，已结束的工具记录随对应回答保存。投递超时且结果未知时提示先核对邮箱。 [投递规则](../../docs/AI子服务.md#43-发送结果邮件) · [ModelBridge 工具接口](../../../../libSource/ModelBridge/SDK/include/LLMProvider.hpp) · [通知 RPC](../../proto/notifyService.proto)
 
 ## 6. RPC、接入顺序与测试
 
-- 网关使用 `brpc::StreamCreate`，AI 取得会话操作权后使用 `brpc::StreamAccept`。握手失败返回普通 JSON，握手后通过 `SendMessageFrame` 发送正文、图表和终止状态，网关转换成 SSE。聊天消息保存成功后发完成帧，网关转发一次 `[DONE]`。流关闭、发送缓冲区满及超时按设计处理。 [流式传输设计](../../docs/AI子服务.md#22-流式传输)
+- 网关使用 `brpc::StreamCreate`，AI 取得会话操作权后使用 `brpc::StreamAccept`。握手失败返回普通 JSON，握手后通过 `SendMessageFrame` 发送正文、图表、工具状态和终止状态，网关联调时转换成 SSE。聊天消息保存成功后发完成帧，网关转发一次 `[DONE]`。流关闭、发送缓冲区满及超时按设计处理。 [流式传输设计](../../docs/AI子服务.md#22-流式传输)
 - 先编译 `ai_service_proto`、`ai_entities` 和 `ai_schema`，按建表文档准备 MySQL。先验收模型列表与缓存、会话管理、普通对话和 DB 读写，再接通 Excel 关联及副本清理，验收 Excel 读写和结果邮件。各入口按联调结果开放。 [建表步骤](../../docs/数据库建表操作.md) · [编译和测试](../../docs/AI子服务.md#6-配置编译和运行)
 - 使用独立的 MySQL、Redis 测试数据、临时 ModelBridge SQLite 和模型、通知替身。覆盖两用户的会话归属、重启恢复、会话及模型缓存、长会话 ID 绑定、文件删除重试、图表在历史中的恢复和断流。
 - 验收 MySQL、SQLite 和 Excel 的增删改查，确认后检查只写当前工作副本，重复确认只执行一次。单条 Excel 会话删除与整文件删除分别核对清理范围。
@@ -382,6 +382,7 @@ sequenceDiagram
     A->>M: setTools 注册 send_latest_analysis_email，并发起模型调用
     alt 模型选择调用邮件工具
         M->>A: 执行已注册的 Tool::execute
+        A-->>G: 发送工具开始事件
         A->>M: 读取应发送的已保存分析
         alt 找到应发送的分析
             A->>U: GetUserInfo 使用登录会话 ID
@@ -394,7 +395,8 @@ sequenceDiagram
             A-->>M: 返回工具错误
         end
         M-->>A: 根据工具结果生成回复
-        A-->>G: 按实际工具结果反馈
+        A->>M: 保存工具结果到本轮历史
+        A-->>G: 发送同一工具 ID 的结果事件
     else 模型直接回复
         M-->>A: 返回本轮回复
         A-->>G: 返回回复

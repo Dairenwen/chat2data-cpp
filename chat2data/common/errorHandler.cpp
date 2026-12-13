@@ -92,6 +92,16 @@ namespace chat2data
             {ErrorCode::NOTIFY_SERVER_START_FAILED, "通知服务启动失败"},
             {ErrorCode::NOTIFY_SERVICE_REGISTRATION_FAILED, "通知服务注册失败"},
             // AI 子服务错误描述。
+            {ErrorCode::AI_INVALID_INPUT, "AI 请求参数无效"},
+            {ErrorCode::AI_SESSION_UNAVAILABLE, "聊天会话不可用"},
+            {ErrorCode::AI_SESSION_BUSY, "聊天会话正在处理，请稍后重试"},
+            {ErrorCode::AI_MODEL_UNAVAILABLE, "所选模型不可用"},
+            {ErrorCode::AI_DATA_UNAVAILABLE, "文件、连接或数据表不可用"},
+            {ErrorCode::AI_QUERY_REJECTED, "数据操作超出支持范围"},
+            {ErrorCode::AI_MODEL_FAILED, "模型调用失败"},
+            {ErrorCode::AI_DEPENDENCY_FAILED, "AI 业务所需的下游服务不可用或调用失败"},
+            {ErrorCode::AI_PERSISTENCE_FAILED, "聊天会话或消息保存失败"},
+            {ErrorCode::AI_WRITE_RESULT_UNKNOWN, "写入结果未知，请先查看工作副本，再决定是否重新发起操作"},
             // 网关子服务错误描述。
             {ErrorCode::GATEWAY_USER_RPC_FAILED, "网关无法调用用户服务"},
             {ErrorCode::GATEWAY_NOT_IMPLEMENTED, "后端接口暂未接通"},

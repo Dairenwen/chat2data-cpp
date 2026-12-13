@@ -112,13 +112,24 @@ message AIAnalysisResult {
   repeated AIChart charts = 1;
 }
 
-// 历史接口只返回用户和助手可见内容。
+// 由 AI 生成的可见工具记录。流中同一个 ID 先开始，再更新为最终状态。
+message AIToolActivity {
+  string id = 1;          // 同一次调用在实时流和历史中的标识。
+  string tool_name = 2;   // 已注册的工具名称。
+  string description = 3; // 用户可见的用途或执行范围。
+  string status = 4;      // running、succeeded、failed 或 unknown。
+  string result = 5;      // 用户可见的执行结果。
+  uint32 duration_ms = 6; // 工具从开始到返回结果的耗时，单位为毫秒。
+}
+
+// 历史接口返回用户消息、助手回复及随回复保存的可见工具记录。
 message AIHistoryMessage {
   string id = 1;
   string role = 2; // user 或 assistant。
   string content = 3;
   int64 timestamp = 4; // Unix 毫秒。
   AIAnalysisResult analysis_result = 5; // 仅成功的数据分析回答携带。
+  repeated AIToolActivity tool_activities = 6; // 该回答关联的工具执行结果。
 }
 
 message GetSessionHistoryRequest {
@@ -212,7 +223,7 @@ message SendMessageResponse {
 }
 
 message AIStreamCompleted {
-  string assistant_message_id = 1; // 已保存的助手消息 ID，仅发送邮件时留空。
+  string assistant_message_id = 1; // 有已保存回答时返回助手消息 ID。
 }
 
 message AIStreamError {
@@ -227,6 +238,7 @@ message SendMessageFrame {
     AIAnalysisResult analysis_result = 2;
     AIStreamCompleted completed = 3;
     AIStreamError error = 4;
+    AIToolActivity tool_activity = 5;
   }
 }
 

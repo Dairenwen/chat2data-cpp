@@ -1,5 +1,6 @@
 // 聊天状态：由自有 SSE 协议驱动，不使用 Vercel AI SDK 的 useChat。
 import { useCallback, useEffect, useRef, useState } from "react"
+import type { ToolActivity } from "../api/ai"
 import type { ApiError } from "../api/client"
 import { type StreamParams, sendStreamMessage } from "../api/stream"
 
@@ -9,6 +10,7 @@ export type ChatMessage = {
   content: string
   // 仅助手消息：所用模型名称。
   modelName?: string
+  toolActivities?: ToolActivity[]
   // 流式失败或被中断，回答未完成。
   incomplete?: boolean
   error?: ApiError
@@ -35,6 +37,14 @@ export function useChat() {
     setStreaming(true)
     abortRef.current = sendStreamMessage({ ...context, message: text }, {
       onDelta: (delta) => patchLast((message) => ({ ...message, content: message.content + delta })),
+      onToolActivity: (activity) => patchLast((message) => {
+        // 同一工具 ID 的结束帧更新现有卡片，保留调用顺序。
+        const tools = message.toolActivities ?? []
+        const toolActivities = tools.some((tool) => tool.id === activity.id)
+          ? tools.map((tool) => tool.id === activity.id ? activity : tool)
+          : [...tools, activity]
+        return { ...message, toolActivities }
+      }),
       onDone: () => {
         abortRef.current = null
         setStreaming(false)

@@ -1,5 +1,6 @@
 // SSE 流式封装：sendStreamMessage 是 POST 请求，使用 fetch-event-source 解析。
 import { fetchEventSource } from "@microsoft/fetch-event-source"
+import type { ToolActivity } from "./ai"
 import { ApiError, getSessionId, isSessionInvalid, isUnavailableReply, newRequestId, reportSessionInvalid, unavailableError } from "./client"
 
 const path = "/api/ai/sendStreamMessage"
@@ -15,6 +16,7 @@ export type StreamParams = {
 
 export type StreamHandlers = {
   onDelta: (text: string) => void
+  onToolActivity: (activity: ToolActivity) => void
   onDone: () => void
   onError: (error: ApiError) => void
 }
@@ -69,13 +71,14 @@ export function sendStreamMessage(params: StreamParams, handlers: StreamHandlers
         finish()
         return
       }
-      let frame: { content?: string; errorCode?: number; errorMsg?: string }
+      let frame: { content?: string; toolActivity?: ToolActivity; errorCode?: number; errorMsg?: string }
       try {
         frame = JSON.parse(event.data)
       } catch {
         throw new ApiError("流式响应格式有误。", "format")
       }
       if (frame.errorCode) throw businessError(frame.errorCode, frame.errorMsg ?? "", 0)
+      if (frame.toolActivity) handlers.onToolActivity(frame.toolActivity)
       if (frame.content) handlers.onDelta(frame.content)
     },
     onclose() {

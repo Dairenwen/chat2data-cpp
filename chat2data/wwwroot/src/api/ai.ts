@@ -18,7 +18,16 @@ export type ChatSession = {
   firstUserMessageContent: string
 }
 
-export type HistoryMessage = { id: string; role: string; content: string; timestamp: number }
+export type ToolActivity = {
+  id: string
+  toolName: string
+  description: string
+  status: "running" | "succeeded" | "failed" | "unknown"
+  result?: string
+  durationMs?: number
+}
+
+export type HistoryMessage = { id: string; role: string; content: string; timestamp: number; toolActivities?: ToolActivity[] }
 export type ChatHistory = {
   messageList: HistoryMessage[]
   fileId?: string

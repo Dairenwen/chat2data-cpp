@@ -53,7 +53,12 @@ export function useAssistantSession(options: Options) {
         if (current !== generation.current) return
         const messages: ChatMessage[] = data.messageList
           .filter((item) => ["user", "assistant"].includes(item.role.toLowerCase()))
-          .map((item) => ({ id: item.id, role: item.role.toLowerCase() as ChatMessage["role"], content: item.content }))
+          .map((item) => ({
+            id: item.id,
+            role: item.role.toLowerCase() as ChatMessage["role"],
+            content: item.content,
+            toolActivities: item.toolActivities,
+          }))
         chat.reset(messages)
         setSessionId(openId)
         callbacks.current.onHistory?.(data)

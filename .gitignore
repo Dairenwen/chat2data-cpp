@@ -57,6 +57,7 @@ compile_commands.json
 *.log
 *.bak
 *.swp
+ai-models.json
 
 # vcpkg
 vcpkg_installed/

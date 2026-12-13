@@ -51,7 +51,7 @@ flowchart LR
 ### 2.2 流式传输
 
 1. 网关先调用 `brpc::StreamCreate` 发起握手。AI 校验用户身份和会话归属，取得会话操作权后调用 `brpc::StreamAccept`。握手失败时，网关直接返回 JSON 错误。
-2. 握手成功后，AI 逐条发送 `SendMessageFrame`。网关把正文转成 `data: {"content":"…","errorCode":0,"errorMsg":""}`。图表通过独立的 `analysisResult` 发给前端，显示在「结果分析」区。
+2. 握手成功后，AI 逐条发送 `SendMessageFrame`。网关联调时把正文转成 `data: {"content":"…","errorCode":0,"errorMsg":""}`，图表通过 `analysisResult` 发给结果分析区。工具开始与结果通过 `toolActivity` 发给聊天区，前端按同一个工具 ID 更新卡片。
 3. AI 先保存本轮消息，再发完成帧。网关收到后发送一次 `data: [DONE]`。处理中出错时，网关返回 `errorCode` 和 `errorMsg`，随后结束连接。收到 `[DONE]` 前断开，本轮视为未完成。已保存的回答仍可从历史记录读取。
 4. 网关和 AI 保留连接及回调状态，直到关闭处理完成。待发队列设有上限，`StreamWrite` 返回 `EAGAIN` 时，说明发送缓冲区已满，在剩余时间内等待后重试。握手、模型调用和整个回复过程各有超时，网关用 SSE 注释保持连接。关闭后停止后续步骤，已发出的 ModelBridge 请求可能继续到返回或超时。
 5. 同一会话一次处理一轮发送。回答期间再次发送、关联文件或删除会话，会返回 `AI_SESSION_BUSY`，用户可以稍后重试。发送消息、创建或删除会话、发送通知，每次操作由网关发起一次调用，再按结果决定后续处理。
@@ -71,6 +71,7 @@ flowchart LR
 | `606 AI_MODEL_FAILED`        | 模型请求或回复失败               |
 | `607 AI_DEPENDENCY_FAILED`   | 下游服务调用失败                 |
 | `608 AI_PERSISTENCE_FAILED`  | 会话状态或消息未能保存           |
+| `609 AI_WRITE_RESULT_UNKNOWN` | 缺少本次写入回执，需核对工作副本 |
 
 日志记录请求 ID、会话 ID、阶段和错误码。模型配置凭据、查询结果和历史正文留在对应数据边界内。
 
@@ -150,9 +151,9 @@ sequenceDiagram
 
 ### 4.3 发送结果邮件
 
-1. 用户显式选择「发送最近分析结果」后，网关映射动作 `AI_MESSAGE_ACTION_SEND_LATEST_RESULT_EMAIL`。模型生成的内容只参与分析，邮件发送由用户动作触发。
+1. 用户在对话中明确要求发送分析时，AI 为该次模型调用注册 `send_latest_analysis_email`，由模型决定是否调用。
 2. AI 从当前会话找最近一次已保存的数据分析，使用 `GetUserInfo(session_id)` 获取注册邮箱并核对返回的用户 ID。服务将可见结果转为 HTML，主题取会话标题，发送时调用现有 `NotifyService.SendEmail`。
-3. 通知服务确认接收后，当前流显示发送结果。邮件状态不写入分析历史。超时且发送结果未知时提示用户核对邮箱，每次发送只发起一次通知 RPC。
+3. 开始调用时发送工具名称及用途。拿到结果后保存到本轮历史，再发送投递状态和耗时。仅请求发邮件时也保存对应问答和工具记录。超时且结果未知时提示用户核对邮箱，同一轮工具重复调用复用首次结果。
 
 ### 4.4 数据修改与副本清理
 
@@ -187,11 +188,21 @@ AI 进程接入后沿用现有子服务的启动与退出流程。
 | `--redis_host`、`--redis_port`、`--redis_db`                             | `dev-redis`、`6379`、`0`                          | 单条会话和模型列表缓存                                                                    |
 | `--mysql_user`、`--mysql_password`、`--redis_user`、`--redis_password` | 部署时指定                                              | MySQL 和 Redis 的账号及密码                                                               |
 | `--ai_state_directory`                                                       | `ai-service-state`                                    | 持久化目录，ModelBridge 数据库位于其中的 `modelbridge.db`                               |
-| `--ai_model_config`                                                          | 部署时指定                                              | 服务端模型配置文件                                                                        |
+| `--ai_model_config` | 当前工作目录下的 `ai-models.json` | 服务端模型配置文件，可按部署需要覆盖路径 |
 | 握手、模型调用、整轮回复超时                                                   | 按部署环境设置                                          | 握手和整轮时限由网关与 AI 子服务配合，单次模型调用时限使用 `ModelConfig.timeoutSeconds` |
 | `--log_level`                                                                | `info`                                                | BreezeLog 日志级别                                                                        |
 
-模型配置按 `ModelConfig` 提供稳定的 `configId`、协议、模型名、展示信息和服务地址。需要认证的模型通过 `apiKeyEnv` 指定密钥环境变量。Redis 回填与失效继续按已有缓存策略处理。 [ModelBridge 配置字段](../../../libSource/ModelBridge/SDK/include/Common.hpp) · [缓存设计](数据库设计.md#22-缓存策略)
+模型配置按 `ModelConfig` 提供稳定的 `configId`、协议、模型名、展示信息和服务地址。需要认证的模型从配置的 `apiKey` 读取密钥。Redis 回填与失效继续按已有缓存策略处理。 [ModelBridge 配置字段](../../../libSource/ModelBridge/SDK/include/Common.hpp) · [缓存设计](数据库设计.md#22-缓存策略)
+
+**模型配置示例**
+
+将 [ai-models.example.json](../svc_aiService/ai-models.example.json) 复制为启动目录中的 `ai-models.json`。服务启动时加载 `models` 数组。示例默认选用本地 Ollama。使用兼容 OpenAI 的服务或 Gemini 时，从 `examples` 复制对应配置到 `models`，并填写真实地址、模型 ID 和密钥。
+
+- `configId` 在模型列表中唯一，历史会话用它找到原模型。保留已使用的配置 ID。
+- `baseUrl` 填 AI 进程能访问的服务根地址。示例假定 Ollama 与 AI 在同一运行环境。Ollama 在宿主机而 AI 在容器内时，填容器能访问的宿主机地址和端口。
+- `model.protocol` 使用 `ollama`、`openai` 或 `gemini`。`model.modelName` 填服务实际提供的模型 ID 或标签。`displayName` 和 `description` 用于界面展示。
+- `timeoutSeconds` 是单次模型请求的超时秒数。整轮回复时限另由 `--ai_reply_timeout_ms` 设置。
+- 本地 Ollama 可将 `apiKey` 留空。需要认证时，把真实密钥填入本地 `ai-models.json`。兼容 OpenAI 的服务在 `baseUrl` 中填写版本前缀，例如 `https://api.example.com/v1`，具体请求路径由 ModelBridge 拼接。
 
 ### 6.2 编译与启动
 
@@ -203,16 +214,18 @@ cmake -S . -B build -DBUILD_TESTING=ON
 cmake --build build --target ai_service_proto ai_entities ai_schema
 ```
 
-服务实现后，计划将 `ai_service` 加入根 CMake，链接 `ModelBridge::modelbridge_sdk`、业务会话 ODB 映射和各下游协议库。用源码构建 ModelBridge 时，将 `HTTPLIB_INCLUDE_DIR` 指向其发布包配套的 cpp-httplib 0.61.0 头文件目录。 [ModelBridge 源码构建说明](../../../libSource/ModelBridge/Release/README.md)
+`ai_service` 链接 `ModelBridge::modelbridge_sdk`、业务会话 ODB 映射和各下游协议库。构建时使用 ModelBridge 发布包配套的 cpp-httplib 头文件。 [ModelBridge 源码构建说明](../../../libSource/ModelBridge/Release/README.md)
 
-启动前按建表文档准备 `tbl_chatSession`，确认 MySQL、Redis、etcd 与所配置的模型地址可达。首版运行一个 AI 实例，重启继续使用同一持久化目录。等可执行目标接入后，在同一目录使用以下命令启动。 [数据库建表操作](数据库建表操作.md)
+独立运行前按建表文档准备 `tbl_chatSession`，确认 MySQL、Redis 与所配置的模型地址可达。当前服务在本机回环地址监听，重启时继续使用同一持久化目录。 [数据库建表操作](数据库建表操作.md)
 
 ```bash
 cmake --build build --target ai_service
-./build/svc_aiService/ai_service --ai_model_config=/path/to/ai-models.json
+cp -n svc_aiService/ai-models.example.json ai-models.json
+# 填写当前目录中的 ai-models.json，再启动服务。
+./build/svc_aiService/ai_service
 ```
 
-网关和文件子服务通过 `aiService` 注册名发现节点。先验收普通会话和 DB 读写，再接通 Excel 关联及副本清理，验收 Excel 读写和结果邮件。
+联调阶段，网关和文件子服务按设计通过 `aiService` 注册名发现节点。先验收普通会话和 DB 读写，再接通 Excel 关联及副本清理，验收 Excel 读写和结果邮件。
 
 ## 7. 测试
 
