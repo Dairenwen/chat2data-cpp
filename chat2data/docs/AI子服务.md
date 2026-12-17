@@ -9,7 +9,7 @@ flowchart LR
     Browser["浏览器"] <-->|HTTP / SSE| Gateway["网关"]
     Gateway <-->|brpc / Stream| AI["AI 子服务"]
     File["文件子服务"] <-->|文件关联、会话清理、工作表映射| AI
-    AI -->|表结构、样本、SQL| DB["数据库子服务"]
+    AI -->|表结构、样本、SQL、释放 Excel 会话副本| DB["数据库子服务"]
     AI -->|取得已登录用户的邮箱| User["用户子服务"]
     AI -->|发送结果邮件| Notify["通知子服务"]
     AI <-->|C++ SDK| MB["ModelBridge"]
@@ -93,13 +93,13 @@ DB 历史中的 `dbConnectionInfo` 是可选展示字符串，例如 `{"tableNam
 
 1. 创建时用 `modelBridge::SessionManager::generateSessionId` 生成同一个 ID。MySQL 先提交 `creating`，再通过 `DataManager::createSession(const Session &)` 用该 ID 保存 SDK 会话，成功后将 MySQL 记录置为 `ready`。用这两个现成的 SDK 接口可以在写入 SQLite 前把 ID 记录下来。
 2. 列表以业务表中该用户的 `ready` 记录为范围，与 `getSessions(userId)` 的摘要按 ID 合并，按活动时间倒序、ID 升序排列。SDK 摘要没有消息，从对应 `getMessages` 序列计算可见消息数和首条用户消息摘要。标题为空时，用首轮已保存用户消息的前 20 个 Unicode 字符填写，标题写入遇到失败时列表也可从该消息派生显示。读取历史保留 SDK 原始顺序。
-3. 删除时在会话行锁内先清 Redis 缓存，再将 MySQL 状态改为 `deleting`。单条会话回填使用同一行锁，只回填 `ready` 记录。接着调用 SDK 删除会话和消息，再执行 MySQL 删除，等待 500 毫秒后第二次清除缓存并提交删除事务。
+3. 删除时在会话行锁内先清 Redis 缓存，再将 MySQL 状态改为 `deleting`。单条会话回填使用同一行锁，只回填 `ready` 记录。单独删除已关联文件的 Excel 会话时，先提交删除状态并调用 `ReleaseExcelSession` 释放副本。资源清理成功后调用 SDK 删除会话和消息，再执行 MySQL 删除，等待 500 毫秒后第二次清除缓存并提交删除事务。
 
 ### 3.3 Excel 文件关联
 
 - 首次关联和同文件重试使用文件子服务的入口。AI 在会话操作锁内、同一 MySQL 事务中核对业务会话和该文件行的归属、`xlsx` 类型及 `ready` 状态，再写关联。文件子服务已在调用前释放文件行锁。已有对话的 Excel 会话以原文件为数据范围，用户换文件时新建会话。
 - 接通时，网关转发现有文件关联路由，文件子服务接上两个 AI 调用，并将 `HandleFileChatSessionMap` 的聊天会话 ID 上限由 32 改为 128。
-- 文件删除先把文件标为删除中，阻止该文件被重新绑定，再调用 `DeleteFileChatSessions`。AI 按 `user_id + file_id` 找到 `ready` 和 `deleting` 的 Excel 会话。取得每个会话的操作锁后重新确认关联，跳过已移除或已换绑的会话，再按单会话流程清理。遇到忙状态可按原文件 ID 重试。待剩余会话全部清理后，文件子服务再请求 `DropTableExcel` 清理导入表和备份，并删除原件。
+- 文件删除先把文件标为删除中，阻止该文件被重新绑定，再调用 `DeleteFileChatSessions`。AI 按 `user_id + file_id` 找到 `ready` 和 `deleting` 的 Excel 会话。取得每个会话的操作锁后重新确认关联，跳过已移除或已换绑的会话，批量删除只清理聊天会话及消息，文件下的副本交给后续整文件清理。遇到忙状态可按原文件 ID 重试。待剩余会话全部清理后，文件子服务再请求 `DropTableExcel` 清理导入表和备份，并删除原件。
 - 「我的文件」继续通过现有接口显示已就绪记录。接通 Excel 删除时，页面按账号在当前浏览器保留待重试的原文件 ID，刷新后仍可调用原有 `DeleteFile` 继续清理。删除完成后移除待重试项。
 
 ## 4. 消息处理
@@ -136,7 +136,7 @@ sequenceDiagram
 
 ### 4.1 获取数据和执行查询
 
-- **Excel** · 根据业务会话的 `file_id` 调用 `GetWorksheetDBTables` 取得实际表名。只有一张表时直接使用。多表时，携带相同登录会话、用户和文件 ID 调用 `PreviewExcel`，省略 `sheet_name`，使用 `page_number = 1` 和 `page_size = 1`。这两个接口从同一份已就绪文件映射按工作簿顺序读取，核对数量后按顺序将工作表原名与实际表名配对。模型从名单选一张，有歧义时请用户补充。后续调用携带 `excel_default`、用户 ID、业务文件 ID 和完整聊天会话 ID。
+- **Excel** · 根据业务会话的 `file_id` 调用 `GetWorksheetDBTables` 取得实际表名。只有一张表时直接使用。多表时，携带相同登录会话、用户和文件 ID 调用 `PreviewExcel`，省略 `sheet_name`，使用 `page_number = 1` 和 `page_size = 1`。这两个接口从同一份已就绪文件映射按工作簿顺序读取，核对数量后按顺序将工作表原名与实际表名配对。模型结合本轮问题和近期可见对话从名单选一张，有歧义时请用户补充。后续调用携带 `excel_default`、用户 ID、业务文件 ID 和完整聊天会话 ID。
 - **DB** · 通过 `ListTables` 确认当前连接的归属和本轮选中的表。对话改用另一连接或表时，以本次核实的表重新准备上下文。
 - 查询准备使用 `GetTableStruct` 和 `GetSampleData`。默认取 5 行，结构和样本取自当前范围内的工作副本或原表。模型输出操作类型、列和条件。查询还可以包含聚合、分组、排序和图表列。写入计划包含要改的列和值，更新和删除须有明确的筛选条件。
 - 在 Excel 和 DB 场景支持单表 `SELECT`、`INSERT`、`UPDATE`、`DELETE`。AI 根据已授权的表和列构造单条 SQL，用 `params` 传值，按读写类型使用 `SQLValidator`，再调用现有 `ExecuteSQL`。查询直接执行，新增、更新和删除在用户确认后作用于工作副本。表结构修改和跨表操作超出现有数据库服务的执行范围。 [数据库支持的 SQL](数据库子服务.md#351-sql-校验范围)
@@ -157,10 +157,10 @@ sequenceDiagram
 
 ### 4.4 数据修改与副本清理
 
-1. AI 子服务核对模型提交的写入计划，在对话里列出待修改的表、操作、条件和写入值，并给出计划编号。用户用现有发消息接口提交 `确认执行 <计划编号>`。AI 子服务在调用模型前处理这条确认消息，并按用户、登录会话、聊天会话及保存的数据范围匹配原计划。DB 场景还需核对当前连接和所选表。
+1. AI 子服务核对模型提交的写入计划，在对话里列出待修改的表、操作、条件和写入值，并给出计划编号。确认预览直接展示中文，保留字符串引号，便于核对实际写入值。用户用现有发消息接口提交 `确认执行 <计划编号>`。AI 子服务在调用模型前处理这条确认消息，并按用户、登录会话、聊天会话及保存的数据范围匹配原计划。DB 场景还需核对当前连接和所选表。
 2. AI 子服务在进程内为每个聊天会话保留一项待确认操作。确认时在会话操作锁内取出并消费该计划，再通过 `ExecuteSQL` 执行一次。提交其他问题、切换数据范围、会话删除或 AI 进程重启后，需要重新生成计划。执行结果未知时提示先查看副本，再决定是否重新发起操作。
 3. 数据库服务第一次写入时从原表创建工作副本，后续查询和修改优先使用同一份副本。返回的 `affected_rows` 用于在对话区显示实际影响行数。DB 页沿用原表和备份表切换。Excel 文件预览继续展示原始工作表，需要查看修改结果时，在当前会话中查询工作副本。`analysisResult` 继续承载查询结果图表。
-4. 单独删除 Excel 会话时，按用户、文件和聊天会话释放工作副本，再清理会话和消息。删除整个 Excel 文件时继续由 `DropTableExcel` 清理该文件的导入表和全部副本。普通 DB 副本随数据库连接回收。 [数据库资源释放](数据库子服务.md#36-ai-上下文与资源释放)
+4. 单独删除已关联文件的 Excel 会话时，AI 从业务记录取得 `user_id`、`file_id` 和 `chat_session_id`，携带 `request_id` 调用 `ReleaseExcelSession`。调用失败返回 `607 AI_DEPENDENCY_FAILED`，保留 `deleting` 记录和历史消息。再次删除或启动恢复时按原范围重试，释放成功后再清理消息和会话。删除整个 Excel 文件时继续由 `DropTableExcel` 清理该文件的导入表和全部副本。普通 DB 副本随数据库连接回收。 [数据库资源释放](数据库子服务.md#36-ai-上下文与资源释放)
 
 ## 5. 程序主流程
 
@@ -168,7 +168,7 @@ AI 进程接入后沿用现有子服务的启动与退出流程。
 
 1. `main.cpp` 通过 gflags 读取启动参数，配置 BreezeLog，注册 `SIGINT` 和 `SIGTERM` 处理函数。
 2. 构建器初始化 MySQL、Redis 和 ModelBridge。MySQL 保存业务会话，Redis 提供缓存，ModelBridge 打开服务专用的 SQLite 文件。随后加载模型配置，创建业务及 RPC 对象。
-3. 按会话状态清理未完成创建的记录，继续处理上次中断的删除。准备就绪后启动 brpc 监听，发现文件、数据库、用户和通知服务，再将 AI 节点注册到 etcd。
+3. 先按 `--ai_db_address` 初始化数据库信道，再处理未完成的创建和删除。存在待释放的 Excel 会话时，数据库节点需要在 AI 恢复前就绪。恢复完成后启动 brpc 监听。其他服务发现和 etcd 注册留到联调阶段。
 4. 收到退出信号后，主线程停止续租和接收新请求，在退出时限内处理在途请求和连接关闭，再释放服务发现、数据库和 ModelBridge 对象。
 
 注册键使用 `/aiService/节点标识`，值为网关与文件子服务可访问的 RPC 地址。 [文件服务生命周期](../svc_fileService/fileServer.cpp) · [网关启动配置](../svc_gatewayService/main.cpp)
@@ -179,6 +179,7 @@ AI 进程接入后沿用现有子服务的启动与退出流程。
 
 | 参数或配置                                                                     | 规划值或来源                                            | 说明                                                                                      |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `--ai_db_address` | `127.0.0.1:9005` | 当前独立运行时，`ReleaseExcelSession` 访问持有工作副本的数据库服务节点，启动恢复前建立信道 |
 | `--ai_port`                                                                  | `9006`                                                | brpc 监听端口                                                                             |
 | `--ai_service`、`--ai_address`                                             | `aiService`、空值时使用 `dev-env-service:<ai_port>` | etcd 注册名及调用方可达的地址                                                             |
 | `--registry_address`                                                         | `http://dev-etcd:2379`                                | 服务注册与发现使用的 etcd 端点                                                            |
@@ -196,7 +197,7 @@ AI 进程接入后沿用现有子服务的启动与退出流程。
 
 **模型配置示例**
 
-将 [ai-models.example.json](../svc_aiService/ai-models.example.json) 复制为启动目录中的 `ai-models.json`。服务启动时加载 `models` 数组。示例默认选用本地 Ollama。使用兼容 OpenAI 的服务或 Gemini 时，从 `examples` 复制对应配置到 `models`，并填写真实地址、模型 ID 和密钥。
+将 [ai-models.example.json](../svc_aiService/ai-models.example.json) 复制为启动目录中的 `ai-models.json`。服务启动时加载 `models` 数组。示例的 `models` 包含 Ollama、兼容 OpenAI 的服务和 Gemini 三项。保留要使用的配置，填写实际地址、模型 ID 和所需密钥。
 
 - `configId` 在模型列表中唯一，历史会话用它找到原模型。保留已使用的配置 ID。
 - `baseUrl` 填 AI 进程能访问的服务根地址。示例假定 Ollama 与 AI 在同一运行环境。Ollama 在宿主机而 AI 在容器内时，填容器能访问的宿主机地址和端口。
@@ -225,7 +226,7 @@ cp -n svc_aiService/ai-models.example.json ai-models.json
 ./build/svc_aiService/ai_service
 ```
 
-联调阶段，网关和文件子服务按设计通过 `aiService` 注册名发现节点。先验收普通会话和 DB 读写，再接通 Excel 关联及副本清理，验收 Excel 读写和结果邮件。
+当前进程通过内部 RPC 调用数据库服务释放单条 Excel 会话副本。联调阶段再接入网关、文件关联、数据读写和结果邮件。
 
 ## 7. 测试
 
@@ -234,14 +235,23 @@ cp -n svc_aiService/ai-models.example.json ai-models.json
 协议和 ODB 通过 §6.2 的目标验证。文件和数据库现有用例覆盖多工作表预览、表查询和文件清理流程。网关用例检查 AI 路由当前的占位响应。 [文件服务测试](../tests/svc_fileService/fileService_test.cpp) · [数据库服务测试](../tests/svc_dbService/dbService_test.cpp) · [网关测试](../tests/svc_gatewayService/gateway_test.cpp)
 
 ```bash
-cmake --build build --target file_service_test db_service_test gateway_test
+cmake --build build --target ai_service_test file_service_test db_service_test gateway_test
 ctest --test-dir build --output-on-failure \
-  -R '^(file_service_test|db_service_sqlite|db_service_mysql|GatewayHttpTest[.]UnimplementedFileAndAiRoutesHavePlaceholders)$'
+  -R '^(ai_service_test|file_service_test|db_service_sqlite|db_service_mysql|GatewayHttpTest[.]UnimplementedFileAndAiRoutesHavePlaceholders)$'
+```
+
+[AI 用例](../tests/svc_aiService/aiService_test.cpp)验证单条会话删除、释放失败后恢复、整文件批量清理和多工作表追问。数据库用例通过真实 brpc 和 MySQL 检查同一文件下两个会话的副本隔离及重复释放。
+
+从项目根目录手动运行真实模型测试时，将当前目录 `ai-models.json` 的首项设为可访问的 Ollama 模型，例如 `qwen3.8:27b-mlx`。模型实际回答普通对话中的追问，生成读写计划和总结，并决定是否调用邮件工具。测试使用固定的业务数据和通知替身，邮件仅记录在测试进程内。
+
+```bash
+build/svc_aiService/ai_service_test --gtest_also_run_disabled_tests \
+  --gtest_filter='AIServiceTest.DISABLED_Ollama*'
 ```
 
 ### 7.2 测试规划
 
-AI 实现后用 Google Test 和 CTest，使用独立的 MySQL 测试库、Redis 测试数据和临时 ModelBridge SQLite 文件。模型和通知调用使用测试替身，便于固定输入和结果。
+常规测试通过 Google Test 和 CTest 运行，使用隔离的 MySQL 测试表、Redis 测试数据和临时 ModelBridge SQLite 文件。默认使用模型和通知替身，便于固定输入和结果。
 
 | 场景       | 验证内容                                                                                               |
 | ---------- | ------------------------------------------------------------------------------------------------------ |

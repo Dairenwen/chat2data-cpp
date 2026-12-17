@@ -443,6 +443,20 @@ namespace chat2data
               { _business.DropExcel(FileScope(*request), request->fdfs_file_id()); });
     }
 
+    void DBServiceImpl::ReleaseExcelSession(google::protobuf::RpcController *, const chat2Data::ReleaseExcelSessionRequest *request,
+                                            chat2Data::ReleaseExcelSessionResponse *response, google::protobuf::Closure *done)
+    {
+        Reply("ReleaseExcelSession", *request, *response, done, _business.ResponseLimit(),
+              {}, request->file_id(), [&]
+              {
+                  // 重启恢复时沿用业务会话记录中的身份和文件关联。
+                  CheckId(request->user_id(), 32);
+                  CheckId(request->file_id(), 32);
+                  CheckId(request->chat_session_id());
+                  _business.ReleaseExcelSession(request->user_id(), request->file_id(), request->chat_session_id());
+              });
+    }
+
     void DBServiceImpl::DeleteUserAllConn(google::protobuf::RpcController *, const chat2Data::DeleteUserAllConnRequest *request,
                                           chat2Data::DeleteUserAllConnResponse *response, google::protobuf::Closure *done)
     {

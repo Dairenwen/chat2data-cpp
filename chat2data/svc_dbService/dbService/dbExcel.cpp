@@ -21,6 +21,22 @@ namespace chat2data
     {
         using ExcelState = ExcelBatch::State;
 
+        // 单条会话和整批文件共用释放流程。断开专属连接后再移除记录，失败项留给重试。
+        template <typename Matches>
+        void ReleaseCopies(DBConnMgr::Connection &connection, Matches matches)
+        {
+            for (auto it = connection.backups.begin(); it != connection.backups.end();)
+            {
+                if (matches(it->first))
+                {
+                    DBDeadline::Check(it->second.database->disconnect(), ErrorCode::DB_CLEANUP_FAILED);
+                    it = connection.backups.erase(it);
+                }
+                else
+                    ++it;
+            }
+        }
+
         struct ExcelImportPlan
         {
             std::string row_column;         // 与工作表列名区分的内部行序列。
@@ -446,6 +462,16 @@ namespace chat2data
                std::all_of(suffix.begin() + separator + 1, suffix.end(), Utils::IsAsciiDigit);
     }
 
+    void DBBusiness::ReleaseExcelSession(const std::string &user, const std::string &file, const std::string &chat)
+    {
+        // 与 Excel 读写保持相同的加锁顺序，同一会话可能修改过多张工作表。
+        const auto lock = FileLock(file);
+        const std::lock_guard guard(*lock);
+        auto connection = ExcelConnection();
+        ReleaseCopies(*connection, [&](const DBResourceKey &key)
+                      { return key.user == user && key.file == file && key.chat == chat; });
+    }
+
     void DBBusiness::Cleanup(const ExcelBatch &batch, DBConnMgr::Connection &connection)
     {
         // 1. 已清理批次幂等返回；否则先封存批次，阻止同一原件批次再次导入。
@@ -455,17 +481,8 @@ namespace chat2data
         _manifest.SetState(batch, ExcelState::Sealed);
 
         // 2. 释放该文件、原件批次和用户范围内的聊天工作副本。
-        for (auto it = connection.backups.begin(); it != connection.backups.end();)
-        {
-            if (it->first.file == batch.file && it->first.source == batch.source && it->first.user == batch.user)
-            {
-                // 工作副本是连接级临时资源；断开其专属驱动后才能移除内存中的所有权记录。
-                DBDeadline::Check(it->second.database->disconnect(), ErrorCode::DB_CLEANUP_FAILED);
-                it = connection.backups.erase(it);
-            }
-            else
-                ++it;
-        }
+        ReleaseCopies(connection, [&](const DBResourceKey &key)
+                      { return key.file == batch.file && key.source == batch.source && key.user == batch.user; });
 
         // 3. 逐张删除正式动态表并持久记录进度；失败时保留未完成项供后续重试。
         for (const auto &sheet : batch.sheets)

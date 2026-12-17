@@ -121,9 +121,16 @@ namespace
             transaction.commit();
         }
 
-        void Start()
+        void Start(bool use_ollama = false)
         {
             AIDependencies deps;
+            deps.release_excel = [this](const auto &request)
+            {
+                releases.push_back(request);
+                auto response = Success<ReleaseExcelSessionResponse>(request);
+                response.set_error_code(static_cast<int>(release_error));
+                return response;
+            };
             deps.tables = [](const auto &request)
             {
                 auto response = Success<ListTablesResponse>(request);
@@ -211,7 +218,7 @@ namespace
             modelBridge::ModelConfig model;
             model.configId = "example";
             model.model.modelName = "test-model";
-            const auto run = [this](const auto &, const std::string &system, const std::string &input,
+            AIModelRunner run = [this](const auto &, const std::string &system, const std::string &input,
                                     const auto &tools, const AITextSink &sink) -> std::string
             {
                 if (!tools.empty())
@@ -231,7 +238,10 @@ namespace
                     return R"({"intent":"none"})";
                 }
                 if (system.find("名单") != std::string::npos)
+                {
+                    worksheet_input = Utils::ParseJsonObject(input);
                     return R"({"worksheet":"销量"})";
+                }
                 if (system.find("读写计划") != std::string::npos)
                     return plan;
                 const bool analysis = system.find("数据分析助手") != std::string::npos;
@@ -244,8 +254,16 @@ namespace
                 return answer;
             };
 
+            // 仅显式运行本地模型测试时使用真实 Provider，数据执行和邮件投递仍使用测试依赖。
+            if (use_ollama)
+            {
+                model = LoadAIModels("ai-models.json").front();
+                ASSERT_EQ(modelBridge::ApiProtocol::Ollama, model.model.protocol);
+                run = {};
+            }
+            model_id = model.configId;
             business = std::make_unique<AIBusiness>(AIData(database, redis, prefix), storage,
-                std::vector<modelBridge::ModelConfig>{model}, std::move(deps), run);
+                std::vector<modelBridge::ModelConfig>{model}, std::move(deps), std::move(run));
             business->Recover();
             service = std::make_unique<AIServiceImpl>(*business, std::chrono::seconds(10));
         }
@@ -254,7 +272,7 @@ namespace
         {
             CreateChatSessionRequest request;
             Identify(request);
-            request.set_model_config_id("example");
+            request.set_model_config_id(model_id);
             request.set_session_type(scene);
             CreateChatSessionResponse response;
             service->CreateSession(nullptr, &request, &response, nullptr);
@@ -346,6 +364,10 @@ namespace
         std::unique_ptr<AIBusiness> business;
         std::unique_ptr<AIServiceImpl> service;
         std::vector<ExecuteSQLRequest> calls;
+        std::vector<ReleaseExcelSessionRequest> releases;
+        ErrorCode release_error = ErrorCode::SUCCESS;
+        std::string model_id;
+        Json::Value worksheet_input;
         std::vector<SendEmailRequest> mail;
         std::string plan = R"({"operation":"select","select":[{"column":"category"},{"column":"qty","aggregate":"sum","alias":"total"}],"groupBy":["category"],"chart":{"type":"bar","title":"销量","nameColumn":"category","valueColumn":"total"}})";
         std::string summary = "配件共有 12 件。";
@@ -414,6 +436,7 @@ namespace
         service->DeleteSession(nullptr, &remove, &deleted, nullptr);
         EXPECT_EQ(0, deleted.error_code());
         EXPECT_FALSE(storage->getSession(id));
+        EXPECT_TRUE(releases.empty());
         EXPECT_EQ(0LL, redis->exists("ai:" + prefix + ":session:" + id));
     }
 
@@ -443,6 +466,12 @@ namespace
         EXPECT_EQ(12, analysis.charts(0).data(0).value());
         EXPECT_EQ(file, history.result().file_id());
 
+        // 短追问省略工作表名，选表时仍能看到上轮问题和答案。
+        Send(Question(id, "再按类别统计呢？"));
+        ASSERT_EQ(2U, worksheet_input["history"].size());
+        EXPECT_EQ("统计销量", worksheet_input["history"][0]["content"].asString());
+        EXPECT_EQ(summary, worksheet_input["history"][1]["content"].asString());
+
         DeleteFileChatSessionsRequest remove;
         remove.set_request_id("ai-cleanup");
         remove.set_user_id("owner");
@@ -452,6 +481,118 @@ namespace
         EXPECT_EQ(0, response.error_code());
         EXPECT_FALSE(storage->getSession(id));
         EXPECT_FALSE(storage->getSession(other));
+        EXPECT_TRUE(releases.empty());
+    }
+
+    // 单独删除时用库里的归属定位工作副本，另一个绑定同一文件的会话仍可读取。
+    TEST_F(AIServiceTest, DeleteOnlyBoundExcelSession)
+    {
+        Start();
+        const std::string file = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        OpenFile(file);
+        const auto id = Create(AI_CHAT_SESSION_TYPE_EXCEL);
+        const auto other = Create(AI_CHAT_SESSION_TYPE_EXCEL);
+        Bind(id, file);
+        Bind(other, file);
+        DeleteSessionRequest request;
+        Identify(request);
+        request.set_chat_session_id(id);
+        DeleteSessionResponse response;
+        service->DeleteSession(nullptr, &request, &response, nullptr);
+        ASSERT_EQ(0, response.error_code());
+        ASSERT_EQ(1U, releases.size());
+        EXPECT_EQ(request.request_id(), releases.front().request_id());
+        EXPECT_EQ("owner", releases.front().user_id());
+        EXPECT_EQ(file, releases.front().file_id());
+        EXPECT_EQ(id, releases.front().chat_session_id());
+        EXPECT_FALSE(storage->getSession(id));
+        EXPECT_EQ(file, History(other).result().file_id());
+    }
+
+    // 数据库暂时无法释放副本时保留历史和删除记录，启动恢复后完成清理。
+    TEST_F(AIServiceTest, RecoverInterruptedExcelRelease)
+    {
+        Start();
+        const std::string file = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        OpenFile(file);
+        const auto id = Create(AI_CHAT_SESSION_TYPE_EXCEL);
+        Bind(id, file);
+        Send(Question(id, "统计销量"));
+        release_error = ErrorCode::DB_CLEANUP_FAILED;
+        DeleteSessionRequest request;
+        Identify(request);
+        request.set_chat_session_id(id);
+        DeleteSessionResponse response;
+        service->DeleteSession(nullptr, &request, &response, nullptr);
+        EXPECT_EQ(static_cast<int>(ErrorCode::AI_DEPENDENCY_FAILED), response.error_code());
+        EXPECT_TRUE(storage->getSession(id));
+        EXPECT_EQ(static_cast<int>(ErrorCode::AI_SESSION_UNAVAILABLE), History(id).error_code());
+
+        service.reset();
+        business.reset();
+        release_error = ErrorCode::SUCCESS;
+        Start();
+        ASSERT_EQ(2U, releases.size());
+        EXPECT_EQ(id, releases.back().chat_session_id());
+        EXPECT_EQ(file, releases.back().file_id());
+        EXPECT_FALSE(releases.back().request_id().empty());
+        EXPECT_FALSE(storage->getSession(id));
+        EXPECT_TRUE(AIData(database, redis, prefix).ListUnfinished().empty());
+    }
+
+    // 真实模型根据上一轮问题回答追问，流式正文与保存的历史一致。
+    TEST_F(AIServiceTest, DISABLED_OllamaPlainFollowup)
+    {
+        ASSERT_NO_FATAL_FAILURE(Start(true));
+        const auto id = Create(AI_CHAT_SESSION_TYPE_PLAIN);
+        Send(Question(id, "记住订单编号 82531，只回答收到。"));
+        const auto answer = Text(Send(Question(id, "上一条消息中的订单编号是多少？只回答编号。")));
+        EXPECT_NE(std::string::npos, answer.find("82531"));
+        const auto history = History(id);
+        ASSERT_EQ(4, history.result().message_list_size());
+        EXPECT_EQ(answer, history.result().message_list(3).content());
+    }
+
+    // 本地 Ollama 生成查询计划，后端按查询结果组装图表。模型调用邮件工具时仅记入测试列表。
+    TEST_F(AIServiceTest, DISABLED_OllamaAnalysisAndMail)
+    {
+        ASSERT_NO_FATAL_FAILURE(Start(true));
+        const auto id = Create(AI_CHAT_SESSION_TYPE_DB);
+        const auto frames = Send(Question(id, "按 category 分组计算 qty 总和，别名 total，生成柱状图并回答具体数值。", true));
+        ASSERT_EQ(1U, calls.size());
+        EXPECT_EQ(0U, calls.front().sql().find("SELECT"));
+        EXPECT_NE(std::string::npos, calls.front().sql().find("sum(`qty`)"));
+        EXPECT_NE(std::string::npos, calls.front().sql().find("GROUP BY `category`"));
+        EXPECT_NE(std::string::npos, Text(frames).find("12"));
+        const auto history = History(id);
+        ASSERT_EQ(2, history.result().message_list_size());
+        EXPECT_EQ(1, history.result().message_list(1).analysis_result().charts_size());
+        Send(Question(id, "请将刚才的分析结果发到我的邮箱"));
+        ASSERT_EQ(1U, mail.size());
+        EXPECT_NE(std::string::npos, mail.front().content().find("12"));
+    }
+
+    // 通过真实模型选表和生成更新计划，确认后才向对应工作表提交一次写入。
+    TEST_F(AIServiceTest, DISABLED_OllamaExcelWrite)
+    {
+        ASSERT_NO_FATAL_FAILURE(Start(true));
+        const std::string file = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        OpenFile(file);
+        const auto id = Create(AI_CHAT_SESSION_TYPE_EXCEL);
+        Bind(id, file);
+        const auto preview = Text(Send(Question(id, "把销量工作表中 category 等于配件的记录的 qty 更新为整数 18。")));
+        ASSERT_TRUE(calls.empty());
+        EXPECT_NE(std::string::npos, preview.find("配件")) << preview;
+        const auto command = ConfirmationFromPreview(preview);
+        ASSERT_FALSE(command.empty());
+        Send(Question(id, command));
+        ASSERT_EQ(1U, calls.size());
+        EXPECT_EQ(0U, calls.front().sql().find("UPDATE"));
+        EXPECT_NE(std::string::npos, calls.front().sql().find("sheet_sales"));
+        EXPECT_EQ(id, calls.front().chat_session_id());
+        ASSERT_EQ(2, calls.front().params_size());
+        EXPECT_EQ(18, calls.front().params(0).int_value());
+        EXPECT_EQ("配件", calls.front().params(1).string_value());
     }
 
     // 新增、更新、删除都先返回计划。数据库接收一次已确认的参数化语句。
@@ -470,6 +611,7 @@ namespace
             plan = input;
             const auto before = calls.size();
             const auto preview = Text(Send(Question(id, "修改数据", true)));
+            EXPECT_NE(std::string::npos, preview.find("配件")) << preview;
             ASSERT_EQ(before, calls.size());
             const auto command = ConfirmationFromPreview(preview);
             ASSERT_FALSE(command.empty());

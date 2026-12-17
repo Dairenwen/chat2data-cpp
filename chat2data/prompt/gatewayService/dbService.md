@@ -27,7 +27,7 @@
    - **断开数据库连接** 从 JSON 取 `connectionId`，成功响应使用 `requestId`、`errorCode` 和 `errorMsg`。
    - **获取表数据** 从 JSON 取 `connectionId`、`tableName` 和布尔值 `forceOriginal`，将 `false` 按原值传递，由数据库服务选择数据来源。按接口文档返回 `result.tableSchema.columnInfo` 和 `result.tableData.rows`，每行以字符串数组 `cells` 表示。
    - **获取指定连接的临时表列表** 从 JSON 取 `connectionId`，将 RPC 结果中的 `temp_tables` 和 `has_modifications` 分别映射为顶层 `tempTables` 和 `hasModifications`。无修改时保留空数组和 `false`。
-5. 改动范围限于这 5 个网关 HTTP 接口及其构建和验证。SQLite 文件归属、副本管理和表数据读取由数据库服务处理。`IsSQLiteFileInUse` 等内部 RPC 继续由服务之间调用。日志和流程注释按现有网关接口书写，连接密码仅用于构建 RPC 请求。
+5. 改动范围限于这 5 个网关 HTTP 接口及其构建和验证。SQLite 文件归属、副本管理和表数据读取由数据库服务处理。`IsSQLiteFileInUse`、`ReleaseExcelSession` 等内部 RPC 继续由服务之间调用。日志和流程注释按现有网关接口书写，连接密码仅用于构建 RPC 请求。
 6. 在网关的 `CMakeLists.txt` 中让 `gateway_service` 链接现有的 `db_service_proto`，并编译该目标。更新现有占位测试中这 5 条路由的预期。有联调条件时，分别使用 MySQL 和已上传的 SQLite 文件验证建连、列出表、读取表数据、查询连接状态和断连。 [网关构建配置](../../svc_gatewayService/CMakeLists.txt) · [网关测试](../../tests/svc_gatewayService/gateway_test.cpp)
 
 ---

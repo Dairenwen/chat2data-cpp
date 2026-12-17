@@ -325,6 +325,20 @@ message DropTableExcelResponse {
   string error_msg  = 3;  // 错误描述，成功时为空。
 }
 
+// AI 在删除单条 Excel 会话或恢复删除任务时，按持久化的会话归属释放副本。
+message ReleaseExcelSessionRequest {
+  string request_id      = 1; // 请求 ID。
+  string user_id         = 2; // 聊天会话所属用户。
+  string file_id         = 3; // 会话关联的业务文件 ID。
+  string chat_session_id = 4; // 完整聊天会话 ID，覆盖该会话修改过的所有工作表。
+}
+
+message ReleaseExcelSessionResponse {
+  string request_id = 1; // 对应的请求 ID。
+  int32  error_code = 2; // 0 表示该会话的副本已全部释放，重复清理也返回成功。
+  string error_msg  = 3; // 错误描述，成功时为空。
+}
+
 message DeleteUserAllConnRequest {
   string request_id = 1; // 请求 ID。
   string session_id = 2; // 非空时只清理该会话创建的连接，留空时清理该用户的全部普通连接。
@@ -379,4 +393,6 @@ service DatabaseService {
   rpc DeleteUserAllConn(DeleteUserAllConnRequest) returns (DeleteUserAllConnResponse);
   // 查询本节点的 SQLite 文件占用，供文件子服务删除原件前调用。
   rpc IsSQLiteFileInUse(IsSQLiteFileInUseRequest) returns (IsSQLiteFileInUseResponse);
+  // 仅释放指定 Excel 聊天会话的工作副本，保留导入表和其他会话的副本。
+  rpc ReleaseExcelSession(ReleaseExcelSessionRequest) returns (ReleaseExcelSessionResponse);
 }

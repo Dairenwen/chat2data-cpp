@@ -6,7 +6,7 @@
 
 ## 1. 当前状况和要求
 
-- AI 服务目录为预留目录。网关已经注册六条 AI 路由，前端 AI 开关关闭，文件服务保留会话关联和批量清理适配位置。
+- AI 服务独立运行，单条 Excel 会话清理通过 `--ai_db_address` 指向持有副本的数据库节点。网关已经注册六条 AI 路由，前端 AI 开关关闭，文件服务保留会话关联和批量清理适配位置。
 - 以 [aiService.proto](../../proto/aiService.proto)、[chatSessionEntity.hpp](../../data/chatSessionEntity.hpp)及[建表脚本](../../data/sql/create_ai_tables.sql)为准。沿用 `chat2data` 命名空间、`chat2Data` Protobuf 包、现有项目注释和错误码风格。
 - 网关的六条路由对应 `GetModels`、`CreateSession`、`GetSessions`、`GetSessionHistory`、`DeleteSession` 和 `SendMessage`。网关先用 `IsSessionValid` 取得可信的 `user_id`。文件服务调用 `UpdateSessionFile` 和 `DeleteFileChatSessions`，AI 按用户、会话和文件关系处理。
 - 创建并持有一个持久化 `DataManager` 和一个 `SessionManager`。按模型配置选择现有 Provider 子类，使用 ModelBridge 发布包配套的 cpp-httplib 头文件。按设计接入 gflags、BreezeLog、etcd 及启动和退出流程。 [程序主流程与配置](../../docs/AI子服务.md#5-程序主流程)
@@ -27,15 +27,15 @@
 3. `GetSessions` 从 MySQL 获取该用户的就绪会话，再合并 ModelBridge 摘要。按活动时间倒序排列，时间相同时按 ID 升序。按可见消息计算计数和首条摘要。标题为空时使用**首条已保存用户消息的前 20 个 Unicode 字符**。
 4. `GetSessionHistory` 核对归属后返回已保存的用户和助手消息，保留原顺序，恢复分析图表、Excel 文件 ID 及会话场景。DB 历史展示已核实的表名，继续提问使用本轮有效连接。
 5. `UpdateSessionFile` 在短事务内核对文件与会话，接受就绪的本人 Excel 文件。同文件重复关联直接成功，已有对话的会话换文件时引导创建新会话。文件服务的 `HandleFileChatSessionMap` 接入时接受最长 128 字符的完整聊天会话 ID，文件 ID 仍为 32 字符。
-6. `DeleteSession` 标为 `deleting` 后清理资源。单独删除 Excel 会话时先释放该会话的工作副本，再由 ModelBridge 级联删除消息，最后移除 MySQL 行。整文件删除调用 `DeleteFileChatSessions`，包含上次留下的删除中记录，取得每个会话的操作锁后重新核对文件关联，跳过已换绑或已清理的会话。之后由文件服务调用 `DropTableExcel` 并清理原件。页面重试使用原文件 ID。
+6. `DeleteSession` 标为 `deleting` 后清理资源。单独删除已绑定文件的 Excel 会话时，提交删除状态后使用业务记录中的 `user_id`、`file_id`、`chat_session_id` 和本次 `request_id` 调用 `ReleaseExcelSession`。失败返回 `AI_DEPENDENCY_FAILED`，保留删除记录和消息供重试或启动恢复。成功后由 ModelBridge 级联删除消息，最后移除 MySQL 行。整文件删除调用 `DeleteFileChatSessions`，包含上次留下的删除中记录，取得每个会话的操作锁后重新核对文件关联，跳过已换绑或已清理的会话。之后由文件服务调用 `DropTableExcel` 并清理原件。页面重试使用原文件 ID。
 7. 同一会话的发送、关联和删除使用同一操作锁。单条会话先查 Redis，未命中时在会话行锁内查 MySQL，仅回填 `ready` 记录，TTL 为 3 天。新建和更新先写库再清缓存。删除采用延迟双删，先清缓存再标为 `deleting`，执行 MySQL 删除后等待 500 毫秒，再清一次缓存并提交。 [聊天会话缓存策略](../../docs/数据库设计.md#225-聊天会话缓存策略)
 
 ## 4. 数据问答和模型提示词
 
 1. `SendMessage` 先核对会话归属，再按本轮用户要求和已保存场景处理。普通对话使用 ModelBridge 生成回复，省略数据查询。用户在对话中要求发送结果邮件时，走第 5 节工具调用流程。
-2. Excel 用已关联的文件调用 `GetWorksheetDBTables` 获取实际表名。多表时用 `PreviewExcel` 取原名，省略 `sheet_name`，页码和页容量均为 1。两个请求沿用本次登录会话、用户和文件 ID，核对数量后按工作簿顺序配对。数据调用携带 `excel_default`、文件 ID 和完整聊天会话 ID。DB 使用有效连接，通过 `ListTables` 核对本轮所选表。
+2. Excel 用已关联的文件调用 `GetWorksheetDBTables` 获取实际表名。多表时用 `PreviewExcel` 取原名，省略 `sheet_name`，页码和页容量均为 1。两个请求沿用本次登录会话、用户和文件 ID，核对数量后按工作簿顺序配对。选表时结合本轮问题和近期可见对话，追问可沿用上轮提到的工作表。数据调用携带 `excel_default`、文件 ID 和完整聊天会话 ID。DB 使用有效连接，通过 `ListTables` 核对本轮所选表。
 3. `GetTableStruct` 和 `GetSampleData` 读取同一数据来源的结构和样本，默认取 5 行样本。AI 根据模型返回的计划和已授权的列构造一条 `SELECT`、`INSERT`、`UPDATE` 或 `DELETE`，由 `SQLValidator` 按读写类型检查，使用 `params` 传值。更新和删除必须带明确的 `WHERE` 条件。
-4. 查询直接调用 `ExecuteSQL`，用实际结果生成文字和 `analysisResult` 图表。写入先展示待确认的表、条件和写入值。收到 `确认执行 <计划编号>` 时，核对发起用户和原数据范围，在会话操作锁内消费计划并调用一次 `ExecuteSQL`。写入作用于该范围的工作副本，反馈实际影响行数。 [AI 读写设计](../../docs/AI子服务.md#44-数据修改与副本清理)
+4. 查询直接调用 `ExecuteSQL`，用实际结果生成文字和 `analysisResult` 图表。写入先展示待确认的表、条件和写入值，中文按原文显示。收到 `确认执行 <计划编号>` 时，核对发起用户和原数据范围，在会话操作锁内消费计划并调用一次 `ExecuteSQL`。写入作用于该范围的工作副本，反馈实际影响行数。 [AI 读写设计](../../docs/AI子服务.md#44-数据修改与副本清理)
 5. 计划和总结使用请求独占的 Provider。保存用户消息和最终可见回答。Excel 与 DB 的回答按设计保存正文与分析结果，历史接口从中拆出正文和图表。
 
 ### 4.1 读写计划提示词
@@ -49,7 +49,7 @@
 - 只输出一个 JSON 对象。用 `operation` 标明操作，取值为 `select`、`insert`、`update` 或 `delete`。
 - 查询时用 `select` 指定列及可选聚合函数。按需填写 `filters`、`groupBy`、`orderBy` 和 `chart`。每项筛选条件写明列、比较操作和值。聚合函数从 `COUNT`、`SUM`、`AVG`、`MIN`、`MAX` 中选择。
 - 插入或更新时用 `values` 给出列和值。更新或删除时，用 `filters` 明确要操作哪些行。
-- 表、列或写入范围有歧义时，只返回 `clarification`，说明需要用户补充什么。
+- 表、列或写入范围有歧义时，只返回 `{"clarification":"需要用户补充的问题"}`。
 
 **注意点**
 
@@ -83,9 +83,9 @@
 ## 6. RPC、接入顺序与测试
 
 - 网关使用 `brpc::StreamCreate`，AI 取得会话操作权后使用 `brpc::StreamAccept`。握手失败返回普通 JSON，握手后通过 `SendMessageFrame` 发送正文、图表、工具状态和终止状态，网关联调时转换成 SSE。聊天消息保存成功后发完成帧，网关转发一次 `[DONE]`。流关闭、发送缓冲区满及超时按设计处理。 [流式传输设计](../../docs/AI子服务.md#22-流式传输)
-- 先编译 `ai_service_proto`、`ai_entities` 和 `ai_schema`，按建表文档准备 MySQL。先验收模型列表与缓存、会话管理、普通对话和 DB 读写，再接通 Excel 关联及副本清理，验收 Excel 读写和结果邮件。各入口按联调结果开放。 [建表步骤](../../docs/数据库建表操作.md) · [编译和测试](../../docs/AI子服务.md#6-配置编译和运行)
+- 编译 `ai_service_proto`、`db_service_proto`、`ai_entities` 和 `ai_schema`，按建表文档准备 MySQL。启动恢复前初始化数据库信道，单条会话清理使用 `ReleaseExcelSession`。其他入口按联调结果开放。 [建表步骤](../../docs/数据库建表操作.md) · [编译和测试](../../docs/AI子服务.md#6-配置编译和运行)
 - 使用独立的 MySQL、Redis 测试数据、临时 ModelBridge SQLite 和模型、通知替身。覆盖两用户的会话归属、重启恢复、会话及模型缓存、长会话 ID 绑定、文件删除重试、图表在历史中的恢复和断流。
-- 验收 MySQL、SQLite 和 Excel 的增删改查，确认后检查只写当前工作副本，重复确认只执行一次。单条 Excel 会话删除与整文件删除分别核对清理范围。
+- 验收 MySQL、SQLite 和 Excel 的增删改查，确认后检查只写当前工作副本，重复确认只执行一次。分别核对单条 Excel 会话释放、失败重试及整文件清理。按设计文档第 7 节手动运行 Ollama 模型用例。
 - 验收自然语言触发邮件、分析后发送本轮结果、缺少已保存分析、投递失败和超时。核对普通分析只返回分析结果，重复调用工具时仅发起一次通知 RPC，收件人来自用户服务，投递状态通过当前消息流反馈。
 
 ## 7. 业务时序图
@@ -217,6 +217,7 @@ sequenceDiagram
         opt 文件有多个工作表
             A->>F: PreviewExcel 按顺序取得工作表原名
             A->>A: 按工作簿顺序对应原名和实际表名
+            A->>M: 根据本轮问题和近期对话选择工作表
         end
     else DB 会话
         A->>D: ListTables 核对有效连接与所选表
@@ -326,7 +327,10 @@ sequenceDiagram
         A->>R: 第一次清除会话缓存
         A->>S: 标记 deleting
         opt 会话已关联 Excel 文件
-            A->>D: 释放这条会话的工作副本
+            A->>D: ReleaseExcelSession 按用户、文件和聊天会话释放副本
+            break 释放失败
+                A-->>G: 返回 607，保留删除记录及消息供重试或启动恢复
+            end
         end
         A->>M: deleteSession 级联删除消息
         A->>S: 在事务中执行会话删除

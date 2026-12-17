@@ -8,35 +8,33 @@
       "model": {
         "protocol": "ollama",
         "modelName": "qwen2.5:7b",
-        "displayName": "本地 Qwen",
-        "description": "通过 Ollama 运行的本地模型"
+        "displayName": "Qwen2.5 7B",
+        "description": "本地 Ollama · Qwen2.5 7B"
       }
-    }
-  ],
-  "examples": {
-    "openai": {
+    },
+    {
       "configId": "openai-compatible",
-      "baseUrl": "https://api.example.com/v1",
-      "apiKey": "填写兼容服务的 API Key",
+      "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "apiKey": "YOUR_DASHSCOPE_API_KEY",
       "timeoutSeconds": 60,
       "model": {
         "protocol": "openai",
-        "modelName": "填写服务提供的模型 ID",
-        "displayName": "兼容 OpenAI 的模型",
-        "description": "通过 OpenAI 兼容接口接入"
+        "modelName": "qwen-plus",
+        "displayName": "通义千问 Plus",
+        "description": "阿里云百炼（北京）· OpenAI 兼容接口"
       }
     },
-    "gemini": {
+    {
       "configId": "gemini-cloud",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
-      "apiKey": "填写 Gemini API Key",
+      "apiKey": "YOUR_GEMINI_API_KEY",
       "timeoutSeconds": 60,
       "model": {
         "protocol": "gemini",
-        "modelName": "填写服务提供的 Gemini 模型 ID",
-        "displayName": "Gemini",
-        "description": "通过 Gemini 原生接口接入"
+        "modelName": "gemini-3.5-flash",
+        "displayName": "Gemini 3.5 Flash",
+        "description": "Google AI · Gemini 原生接口"
       }
     }
-  }
+  ]
 }

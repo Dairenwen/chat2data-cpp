@@ -21,7 +21,7 @@
 
 ## 2. RPC 接口
 
-数据库服务严格使用 [接口设计第 2.6 节](../../docs/接口设计.md#26-存储子服务)列出的 12 个 RPC，名称和签名以 [dbService.proto](../../proto/dbService.proto) 为准。协议服务为 `chat2Data.DatabaseService`，使用 `proto3` 和 `cc_generic_services = true`。导入请求直接引用现有 `WorksheetData`。定义结果消息时，先核对协议包中已有的列、行和文件消息名称。见 [数据库 RPC 设计](../../docs/数据库子服务.md#23-内部-rpc)和 [Excel 解析协议](../../proto/excelParseService.proto)。
+数据库服务严格使用 [接口设计第 2.6 节](../../docs/接口设计.md#26-存储子服务)列出的 13 个 RPC，名称和签名以 [dbService.proto](../../proto/dbService.proto) 为准。协议服务为 `chat2Data.DatabaseService`，使用 `proto3` 和 `cc_generic_services = true`。导入请求直接引用现有 `WorksheetData`。定义结果消息时，先核对协议包中已有的列、行和文件消息名称。见 [数据库 RPC 设计](../../docs/数据库子服务.md#23-内部-rpc)和 [Excel 解析协议](../../proto/excelParseService.proto)。
 
 | RPC                    | 调用方及用途                            | 主要请求和结果                                                                                      |
 | ---------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -34,11 +34,12 @@
 | `GetSampleData`      | AI 获取少量样本                         | 基于同一数据范围，按 `limit` 返回列信息和采样行                                                   |
 | `ExecuteSQL`         | AI 执行 SQL                             | 接收连接和 SQL。查询返回列、类型及行，修改返回影响行数及执行状态                                    |
 | `ImportExcelData`    | 文件服务导入工作表                      | 接收 `file_id`、`fdfs_file_id` 和按工作簿排序的整组工作表，按原顺序返回原名、实际表名和导入行数 |
+| `ReleaseExcelSession` | AI 服务单独删除 Excel 会话 | 释放属于该用户、文件和聊天会话的所有工作表副本，保留原表和其他会话的副本 |
 | `DropTableExcel`     | 文件服务清理工作表                      | 按文件和原件批次清理对应的动态表及备份                                                              |
 | `IsSQLiteFileInUse` | 文件服务删除 SQLite 原件前查询 | 接收业务 `file_id`，返回当前单个节点的连接占用状态 |
 | `DeleteUserAllConn`  | 用户资源回收调用方批量关闭连接          | 按可信的用户 ID 回收该用户的普通连接。默认 Excel 连接随服务生命周期管理                             |
 
-- 请求携带 `request_id`。面向用户资源的操作携带已鉴权的 `user_id` 和相应的 `session_id`。Excel 聊天操作还携带 `file_id` 和 `chat_session_id`。
+- 请求携带 `request_id`。面向用户资源的操作携带已鉴权的 `user_id` 和相应的 `session_id`。Excel 聊天操作还携带 `file_id` 和 `chat_session_id`。内部清理 `ReleaseExcelSession` 直接使用会话记录的 `user_id`、`file_id`、`chat_session_id`，支持登录过期后的启动恢复。
 - 响应回传请求 ID。成功时 `error_code = 0`、`error_msg` 为空。失败时清空本次业务结果，并使用 `300～399` 范围内的数据库服务错误码。调用下游时先检查 brpc 传输状态，再检查响应的请求 ID 和业务错误码。
 - 依照 [网关 HTTP 约定](../../docs/数据库子服务.md#22-网关对外接口)和 [前端调用代码](../../wwwroot/src/api/db.ts)校对 RPC 的映射。表结构和数据分别映射到 `result.tableSchema` 和 `result.tableData`。连接状态映射为顶层的 `tempTables` 和 `hasModifications`。
 - 写入 RPC 的调用方将信道自动重试次数设为 `0`。结果确认、补偿和重试由对应的业务流程控制。当前由调用边界和测试替身验证待接通的链路，正式请求以实际完成的操作为准。
@@ -70,6 +71,7 @@
 
 - 文件服务通过已有 `GetTableData` RPC 预览工作表，传入 `excel_default`、可信用户身份、业务文件 ID、映射表名、分页参数和 `force_original = true`。数据库服务核对文件归属、就绪状态和实际表名映射。文件服务内部的预览适配方法将结果转换为 `FilePreviewSheet`。按原列序和导入行序返回用户数据，行总数从表头下方开始统计。页码和页容量传 `0` 时分别采用第 1 页和每页 50 行，页容量范围为 1～100。只有表头时返回空的第一页，越过末页时返回参数错误。
 - 文件预览按现有协议将 SQL `NULL` 显示为空字符串。RPC 输出文本保持有效 UTF-8，二进制值在输出边界转换为 Base64，并在支持类型的响应中保留其类型。
+- `ReleaseExcelSession` 复用整文件清理的副本释放步骤。逐个关闭匹配的专属连接，成功后移除记录。已释放时返回成功，失败项留给重试。导入批次保持原状态。
 - `DropTableExcel` 按业务文件和原件批次定位动态表及其备份。已经清理的表按完成处理。失败时保留进度以便重试。文件元数据、映射和 FastDFS 原件的删除流程由文件子服务完成。
 
 ## 5. AI 数据准备与 SQL 执行

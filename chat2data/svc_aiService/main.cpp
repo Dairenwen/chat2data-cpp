@@ -1,3 +1,4 @@
+#include <brpc/channel.h>
 #include <brpc/server.h>
 
 #include "aiServiceImpl.hpp"
@@ -16,6 +17,7 @@
 #include <thread>
 
 DEFINE_int32(ai_port, 9006, "AI RPC 监听端口");
+DEFINE_string(ai_db_address, "127.0.0.1:9005", "数据库 RPC 节点");
 DEFINE_string(ai_state_directory, "ai-service-state", "ModelBridge 持久化目录");
 DEFINE_string(ai_model_config, "ai-models.json", "服务端模型配置 JSON 路径，默认读取启动目录");
 DEFINE_uint32(ai_reply_timeout_ms, 120000, "整轮回复时限，单位毫秒");
@@ -83,7 +85,28 @@ int main(int argc, char **argv)
         redis.connection_pool_size = 3;
 
         chat2data::AIData data(BreezeODB::DBFactory::mysql(mysql), Breezeredis::RedisFactory::create(redis), FLAGS_mysql_database);
-        chat2data::AIBusiness business(std::move(data), std::move(storage), std::move(models));
+        // 启动恢复也会释放上次遗留的副本，先准备单节点信道。重试由删除流程决定。
+        brpc::Channel database;
+        brpc::ChannelOptions options;
+        options.max_retry = 0;
+        options.timeout_ms = 5000;
+        if (database.Init(FLAGS_ai_db_address.c_str(), &options) != 0)
+            throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
+        chat2data::AIDependencies dependencies;
+        dependencies.release_excel = [&database](const chat2Data::ReleaseExcelSessionRequest &request)
+        {
+            brpc::Controller controller;
+            chat2Data::ReleaseExcelSessionResponse response;
+            chat2Data::DatabaseService_Stub stub(&database);
+            stub.ReleaseExcelSession(&controller, &request, &response, nullptr);
+            if (controller.Failed())
+            {
+                WRN("调用 ReleaseExcelSession 失败，请求 ID {}，会话 ID {}，RPC 错误码 {}", request.request_id(), request.chat_session_id(), controller.ErrorCode());
+                throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
+            }
+            return response;
+        };
+        chat2data::AIBusiness business(std::move(data), std::move(storage), std::move(models), std::move(dependencies));
         // 先补完上次中断的创建或删除，再开始监听。
         business.Recover();
 

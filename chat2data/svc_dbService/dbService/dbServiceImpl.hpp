@@ -91,6 +91,12 @@ namespace chat2data
                             chat2Data::DropTableExcelResponse *response, google::protobuf::Closure *done) override;
 
         /**
+         * @brief 供 AI 删除单条 Excel 会话时释放该会话的工作副本。
+         */
+        void ReleaseExcelSession(google::protobuf::RpcController *controller, const chat2Data::ReleaseExcelSessionRequest *request,
+                                 chat2Data::ReleaseExcelSessionResponse *response, google::protobuf::Closure *done) override;
+
+        /**
          * @brief 关闭目标用户的普通数据库连接。
          */
         void DeleteUserAllConn(google::protobuf::RpcController *controller, const chat2Data::DeleteUserAllConnRequest *request,

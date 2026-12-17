@@ -104,7 +104,7 @@ namespace chat2data
     {
         Reply("DeleteSession", *request, *response, done, request->chat_session_id(), {},
               [&]
-              { _business.DeleteSession(request->user_id(), request->chat_session_id()); });
+              { _business.DeleteSession(*request); });
     }
 
     void AIServiceImpl::UpdateSessionFile(google::protobuf::RpcController *, const UpdateSessionFileRequest *request,

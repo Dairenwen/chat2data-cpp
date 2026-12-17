@@ -140,6 +140,10 @@ namespace chat2data
          * @brief 封存上传批次，按清单释放它的工作副本和动态表。
          */
         void DropExcel(const DBContext &context, const std::string &source);
+        /**
+         * @brief 释放指定用户在该文件、聊天会话下的全部工作副本，允许重复清理。
+         */
+        void ReleaseExcelSession(const std::string &user, const std::string &file, const std::string &chat);
 
     private:
         struct Access;

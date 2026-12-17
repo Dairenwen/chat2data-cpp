@@ -563,6 +563,52 @@ namespace chat2data
             EXPECT_EQ(tables.value.end(), std::find(tables.value.begin(), tables.value.end(), table));
         }
 
+        // 同一文件在两个会话里分别修改。释放其中一个会话的所有工作表副本，保留另一个会话和原表。
+        TEST_F(DBMySQL, ReleaseExcelSessionKeepsOtherCopiesAndOriginals)
+        {
+            SaveFile("uploading");
+            const auto sheets = business->ImportExcel(context, kSource, Workbook());
+            SaveFile("ready", sheets);
+            auto other = context;
+            other.chat = "chat2";
+            const auto &table = sheets[0].table;
+            const auto sql = "UPDATE `" + table + "` SET id=? WHERE id=?";
+            business->ExecuteSQL(context, sql, {std::string("A"), std::string("001")});
+            business->ExecuteSQL(context, "INSERT INTO `" + sheets[1].table + "` (id) VALUES (?)", {std::int64_t(7)});
+            business->ExecuteSQL(other, sql, {std::string("B"), std::string("001")});
+            ASSERT_EQ(2U, business->GetConnTempTables(context).size());
+
+            DBServiceImpl service(*business);
+            brpc::Server server;
+            ASSERT_EQ(0, server.AddService(&service, brpc::SERVER_DOESNT_OWN_SERVICE));
+            ASSERT_EQ(0, server.Start("127.0.0.1:0", nullptr));
+            brpc::Channel channel;
+            ASSERT_EQ(0, channel.Init(server.listen_address(), nullptr));
+            chat2Data::DatabaseService_Stub stub(&channel);
+            chat2Data::ReleaseExcelSessionRequest request;
+            request.set_request_id(context.request);
+            request.set_user_id(context.user);
+            request.set_file_id(context.file);
+            request.set_chat_session_id(context.chat);
+            // 模拟释放成功后重试，第二次调用也应正常完成。
+            for (int i = 0; i < 2; ++i)
+            {
+                brpc::Controller controller;
+                chat2Data::ReleaseExcelSessionResponse response;
+                stub.ReleaseExcelSession(&controller, &request, &response, nullptr);
+                ASSERT_FALSE(controller.Failed()) << controller.ErrorText();
+                EXPECT_EQ(request.request_id(), response.request_id());
+                EXPECT_EQ(0, response.error_code()) << response.error_msg();
+            }
+            server.Stop(0);
+            server.Join();
+            EXPECT_TRUE(business->GetConnTempTables(context).empty());
+            EXPECT_EQ(std::vector<std::string>{table}, business->GetConnTempTables(other));
+            EXPECT_EQ("001", std::get<std::string>(business->GetTableData(context, table, false, 2, 1).result.rows[0][0]));
+            EXPECT_EQ("B", std::get<std::string>(business->GetTableData(other, table, false, 2, 1).result.rows[0][0]));
+            EXPECT_EQ(0U, business->GetTableData(context, sheets[1].table, true, 1, 1).count);
+        }
+
         TEST_F(DBMySQL, DropWaitsForImportAndSealsLateRequests)
         {
             SaveFile("uploading");

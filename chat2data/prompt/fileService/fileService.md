@@ -8,7 +8,7 @@
 
 ## 1. 接口定义
 
-文件服务严格使用 [接口设计第 2.2 节](../../docs/接口设计.md#22-文件子服务)列出的 11 个 RPC。协议使用 `proto3` 和 `chat2Data` 包名，服务名为 `FileService`，签名及字段以 [fileService.proto](../../proto/fileService.proto) 为准。存储服务调用遵循第 2.6 节的 12 个 RPC。`FileDownstream` 是内部 C++ 适配接口，其跨服务调用按已定义的 RPC 组织。
+文件服务严格使用 [接口设计第 2.2 节](../../docs/接口设计.md#22-文件子服务)列出的 11 个 RPC。协议使用 `proto3` 和 `chat2Data` 包名，服务名为 `FileService`，签名及字段以 [fileService.proto](../../proto/fileService.proto) 为准。存储服务调用遵循第 2.6 节的 13 个 RPC。`FileDownstream` 是内部 C++ 适配接口，其跨服务调用按已定义的 RPC 组织。
 
 | RPC 接口                     | 主要参数                              | 成功结果                      |
 | ---------------------------- | ------------------------------------- | ----------------------------- |
@@ -135,7 +135,7 @@
 ### 4.4 关联会话和删除文件
 
 1. `HandleFileChatSessionMap` 先确认所属 Excel 文件已就绪，接着把用户 ID、聊天会话 ID 和文件 ID 交给 AI 子服务的 `UpdateSessionFile`。由 AI 子服务负责校验会话归属、保存关联，再返回结果。**一个文件可关联多个会话，重复关联同一文件返回成功。**
-2. `DeleteFile` 先核对归属，再按缓存策略将已就绪文件标记为删除中并使缓存失效。重试沿用删除中状态，上传中的文件返回处理中。Excel 文件先由内部会话清理适配方法组织 AI 服务已定义的 RPC，清理关联会话及消息，再使用文件 ID 和当前 FastDFS ID 调用 `DropTableExcel` 清理物理表。SQLite 文件通过内部适配层调用 `IsSQLiteFileInUse`。查到占用时恢复已就绪并返回 `FILE_SQLITE_IN_USE`。查询失败时返回 `FILE_DEPENDENCY_FAILED`，保留原件和删除中状态。
+2. `DeleteFile` 先核对归属，再按缓存策略将已就绪文件标记为删除中并使缓存失效。重试沿用删除中状态，上传中的文件返回处理中。Excel 文件先由内部会话清理适配方法组织 AI 服务已定义的 RPC，清理关联会话及消息，再使用文件 ID 和当前 FastDFS ID 调用 `DropTableExcel` 统一清理导入表及副本。`ReleaseExcelSession` 仅供 AI 单独删除会话及恢复清理时调用。SQLite 文件通过内部适配层调用 `IsSQLiteFileInUse`。查到占用时恢复已就绪并返回 `FILE_SQLITE_IN_USE`。查询失败时返回 `FILE_DEPENDENCY_FAILED`，保留原件和删除中状态。
 3. 确认可继续清理后删除 FastDFS 原件，再通过延迟双删移除文件记录及级联映射。所有步骤成功后返回成功。清理失败时保留删除中记录，重试沿用原文件 ID。
 
 **注意事项**
