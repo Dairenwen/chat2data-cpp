@@ -32,7 +32,7 @@ namespace chat2data
 
     /**
      * @brief 文件业务调用下游能力的内部 C++ 接口。
-     * @note 生产适配器通过已有 RPC 访问 Excel 解析和数据库服务，AI 能力保留占位实现，等待接通
+     * @note 生产适配器通过 RPC 访问 Excel 解析、数据库和 AI 服务。
      */
     class FileDownstream
     {
@@ -78,5 +78,5 @@ namespace chat2data
 
     FileStorage MakeFastDfsStorage();
     // 通过已发现的节点调用 Excel 解析和数据库 RPC
-    std::unique_ptr<FileDownstream> MakeFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service, std::string db_service);
+    std::unique_ptr<FileDownstream> MakeFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service, std::string db_service, std::string ai_service = "aiService");
 }

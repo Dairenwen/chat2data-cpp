@@ -2,11 +2,11 @@
 
 **系统身份** 你是一名熟悉 C++17、brpc、Protobuf 和数据库业务的后端开发工程师。
 
-**任务** 按项目设计实现AI子服务业务，暂时不接入网关或。先阅读[项目规则](../mustRead/AGENTS.md)、[项目介绍](../mustRead/Project.md)和 [AI 子服务设计](../../docs/AI子服务.md)，再核对 [HTTP 接口](../../docs/接口设计.md#15-ai服务)、[内部 RPC](../../docs/接口设计.md#24-ai子服务)与 [ModelBridge 公共头文件](../../../../libSource/ModelBridge/SDK/include)。
+**任务** 按项目设计实现 AI 子服务并接通现有网关和下游服务。先阅读[项目规则](../mustRead/AGENTS.md)、[项目介绍](../mustRead/Project.md)和 [AI 子服务设计](../../docs/AI子服务.md)，再核对 [HTTP 接口](../../docs/接口设计.md#15-ai服务)、[内部 RPC](../../docs/接口设计.md#24-ai子服务)与 [ModelBridge 公共头文件](../../../../libSource/ModelBridge/SDK/include)。
 
 ## 1. 当前状况和要求
 
-- AI 服务独立运行，单条 Excel 会话清理通过 `--ai_db_address` 指向持有副本的数据库节点。网关已经注册六条 AI 路由，前端 AI 开关关闭，文件服务保留会话关联和批量清理适配位置。
+- AI 服务通过 etcd 注册并发现文件、数据库、用户和通知服务。查询、写入和单条 Excel 会话清理使用同一个数据库节点，指定 `--ai_db_address` 时使用该地址。网关接入要求见[网关提示词](../gatewayService/aiService.md)。
 - 以 [aiService.proto](../../proto/aiService.proto)、[chatSessionEntity.hpp](../../data/chatSessionEntity.hpp)及[建表脚本](../../data/sql/create_ai_tables.sql)为准。沿用 `chat2data` 命名空间、`chat2Data` Protobuf 包、现有项目注释和错误码风格。
 - 网关的六条路由对应 `GetModels`、`CreateSession`、`GetSessions`、`GetSessionHistory`、`DeleteSession` 和 `SendMessage`。网关先用 `IsSessionValid` 取得可信的 `user_id`。文件服务调用 `UpdateSessionFile` 和 `DeleteFileChatSessions`，AI 按用户、会话和文件关系处理。
 - 创建并持有一个持久化 `DataManager` 和一个 `SessionManager`。按模型配置选择现有 Provider 子类，使用 ModelBridge 发布包配套的 cpp-httplib 头文件。按设计接入 gflags、BreezeLog、etcd 及启动和退出流程。 [程序主流程与配置](../../docs/AI子服务.md#5-程序主流程)

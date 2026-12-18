@@ -62,6 +62,10 @@ start_service()
     # 子服务并发运行并共享终端输出，脚本在启动完成后统一等待。
     (
         cd -- "$build_dir/$module" || exit 1
+        # 模型配置放在项目根目录，持久化目录沿用服务自己的工作目录。
+        if [[ "$module" == svc_aiService && -f "$project_dir/ai-models.json" ]]; then
+            exec "./$binary" --ai_model_config="$project_dir/ai-models.json" </dev/null
+        fi
         exec "./$binary" </dev/null
     ) &
     pid=$!

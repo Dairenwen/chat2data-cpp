@@ -1,14 +1,14 @@
 // AI 接口：字段以接口设计 1.5 节为准；流式消息见 stream.ts。
 import { request } from "./client"
 
-// 接口设计仅给出 excel 示例，DB 场景取值待后端确认。
-export const sessionTypes = { excel: "excel", db: "db" } as const
+export const sessionTypes = { excel: "excel", db: "db", plain: "plain" } as const
 export type SessionType = (typeof sessionTypes)[keyof typeof sessionTypes]
 
 export type ModelItem = { modelConfigId: string; modelName: string; modelDesc: string }
 export type CreatedSession = { chatSessionId: string; modelConfigId: string; modelName: string }
 
 export type ChatSession = {
+  sessionType: SessionType
   chatSessionId: string
   modelName: string
   title: string
@@ -27,7 +27,8 @@ export type ToolActivity = {
   durationMs?: number
 }
 
-export type HistoryMessage = { id: string; role: string; content: string; timestamp: number; toolActivities?: ToolActivity[] }
+export type AnalysisResult = { charts: unknown[] }
+export type HistoryMessage = { analysisResult?: AnalysisResult; id: string; role: string; content: string; timestamp: number; toolActivities?: ToolActivity[] }
 export type ChatHistory = {
   messageList: HistoryMessage[]
   fileId?: string

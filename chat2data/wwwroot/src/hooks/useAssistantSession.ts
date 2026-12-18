@@ -1,11 +1,11 @@
-// Excel 与 DB 共用的会话流程：选择模型、创建会话、恢复历史和发送消息。
+// 三种对话共用的会话流程：选择模型、创建会话、恢复历史和发送消息。
 import { aiEnabled } from "../lib/constants"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ai, type ChatHistory, type SessionType } from "../api/ai"
 import { errorMessage } from "../api/client"
 import type { StreamParams } from "../api/stream"
-import { useHashRoute } from "../lib/router"
+import { navigate, useHashRoute } from "../lib/router"
 import { toast } from "../store/toast"
 import { type ChatMessage, useChat } from "./useChat"
 import { useModels } from "./useModels"
@@ -58,6 +58,7 @@ export function useAssistantSession(options: Options) {
             role: item.role.toLowerCase() as ChatMessage["role"],
             content: item.content,
             toolActivities: item.toolActivities,
+            analysisResult: item.analysisResult,
           }))
         chat.reset(messages)
         setSessionId(openId)
@@ -82,6 +83,8 @@ export function useAssistantSession(options: Options) {
       setSessionId(created.chatSessionId)
       setLockedName(created.modelName)
       void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
+      // Excel 先完成文件关联，再由工作台打开会话。
+      if (options.type !== "excel") navigate(options.type, { open: created.chatSessionId })
       return created.chatSessionId
     } catch (error) {
       if (current === generation.current) toast.error(errorMessage(error))
@@ -93,8 +96,14 @@ export function useAssistantSession(options: Options) {
   function send(text: string, context: Omit<StreamParams, "message" | "chatSessionId"> = {}) {
     if (!sessionId || chat.streaming) return
     chat.send(text, { ...context, chatSessionId: sessionId }, modelName)
-    void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
   }
+
+  // 服务端先保存消息再发送结束帧，回复结束后更新标题和消息条数。
+  const wasStreaming = useRef(false)
+  useEffect(() => {
+    if (wasStreaming.current && !chat.streaming) void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
+    wasStreaming.current = chat.streaming
+  }, [chat.streaming, queryClient])
 
   return {
     chat, models, sessionId, modelName, creating, createSession, resetSession, send, history,

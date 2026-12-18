@@ -4,9 +4,10 @@ import * as Dialog from "@radix-ui/react-dialog"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Database, Download, Eye, FileSpreadsheet, Search, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
-import { errorMessage } from "../api/client"
+import { ApiError, errorMessage } from "../api/client"
 import { type FileItem, files } from "../api/files"
-import { aiEnabled, excelExt, sqliteExt } from "../lib/constants"
+import { useApp } from "../store/app"
+import { excelExt, sqliteExt } from "../lib/constants"
 import { navigate } from "../lib/router"
 import { cn, formatDateTime, formatSize } from "../lib/utils"
 import { toast } from "../store/toast"
@@ -40,18 +41,39 @@ export function FileTable() {
   const [removing, setRemoving] = useState<FileItem | null>(null)
   const [downloading, setDownloading] = useState("")
 
+  // 删除中的 Excel 会移出文件列表，按账号保留原 ID，刷新后仍可继续清理。
+  const userId = useApp((state) => state.user?.userId)
+  const retryKey = `chat2data.pendingFiles.${userId}`
+  const [pending, setPending] = useState<Record<string, string>>(() => JSON.parse(localStorage.getItem(retryKey) ?? "{}"))
+  function remember(fileId: string, name?: string) {
+    const next = { ...pending }
+    if (name) next[fileId] = name
+    else delete next[fileId]
+    setPending(next)
+    if (Object.keys(next).length) localStorage.setItem(retryKey, JSON.stringify(next))
+    else localStorage.removeItem(retryKey)
+  }
+
   const list = useQuery({ queryKey: ["files"], queryFn: files.list })
 
   const remove = useMutation({
     mutationFn: (fileId: string) => files.remove(fileId),
-    onSuccess: () => {
+    onMutate: (fileId) => {
+      if (removing && isExcel(removing.fileName)) remember(fileId, removing.fileName)
+    },
+    onSuccess: (_, fileId) => {
+      remember(fileId)
       toast.success("文件已删除。")
       setRemoving(null)
       void queryClient.invalidateQueries({ queryKey: ["files"] })
       // 关联的聊天会话随文件一起删除。
       void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
     },
-    onError: (failure) => toast.error(errorMessage(failure)),
+    onError: (failure, fileId) => {
+      // 删除成功后若回执丢失，再次清理会返回文件已失效。
+      if (failure instanceof ApiError && failure.code === 201) remember(fileId)
+      toast.error(errorMessage(failure))
+    },
   })
 
   const rows = useMemo(() => {
@@ -100,9 +122,12 @@ export function FileTable() {
         </div>
       </div>
 
-      {!aiEnabled && rows.some((item) => isExcel(item.fileName)) && (
-        <p className="text-xs text-muted-foreground">Excel 删除将在 AI 会话清理服务开放后启用，当前支持预览和下载。</p>
-      )}
+      {Object.entries(pending).map(([id, name]) => (
+        <div key={id} className="flex items-center gap-2 text-sm">
+          <span className="truncate">待清理 · {name}</span>
+          <Button variant="outline" size="sm" disabled={remove.isPending} onClick={() => remove.mutate(id)}>继续删除</Button>
+        </div>
+      ))}
 
       {list.isPending ? <ListSkeleton /> : list.isError ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />
@@ -137,7 +162,7 @@ export function FileTable() {
                     <div className="flex gap-1">
                       <Button variant="ghost" size="icon" aria-label={`预览 ${item.fileName}`} title="预览" onClick={() => preview(item)}><Eye /></Button>
                       <Button variant="ghost" size="icon" aria-label={`下载 ${item.fileName}`} title="下载" disabled={downloading === item.fileId} onClick={() => void download(item)}><Download /></Button>
-                      <Button variant="ghost" size="icon" aria-label={`删除 ${item.fileName}`} title={isExcel(item.fileName) && !aiEnabled ? "Excel 删除将在 AI 会话清理服务开放后启用" : "删除"} disabled={isExcel(item.fileName) && !aiEnabled} onClick={() => setRemoving(item)}><Trash2 /></Button>
+                      <Button variant="ghost" size="icon" aria-label={`删除 ${item.fileName}`} title="删除" onClick={() => setRemoving(item)}><Trash2 /></Button>
                     </div>
                   </td>
                 </tr>

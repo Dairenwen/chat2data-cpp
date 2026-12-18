@@ -1,4 +1,4 @@
-// 图表适配层：接口设计未定义可视化数据格式，仅识别 { type, data: [{ name, value }] }。
+// 图表适配层：将分析结果转换为图表，读取 { type, data: [{ name, value }] }。
 // 无法识别时退回原始文本；错误边界保证图表异常不会导致整页白屏。
 import { Component, type ReactNode } from "react"
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"

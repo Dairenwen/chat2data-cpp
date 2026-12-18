@@ -1,23 +1,23 @@
-#include <brpc/channel.h>
-#include <brpc/server.h>
-
-#include "aiServiceImpl.hpp"
+#include "aiServer.hpp"
 
 #include "BreezeLog.hpp"
-#include "BreezeODB.hpp"
-#include "BreezeRedis.hpp"
-#include "DataManager.hpp"
 #include "Util.hpp"
 #include "errorHandler.hpp"
-#include "utils.hpp"
 
 #include <csignal>
-#include <filesystem>
 #include <gflags/gflags.h>
 #include <thread>
+#include <utility>
 
 DEFINE_int32(ai_port, 9006, "AI RPC 监听端口");
-DEFINE_string(ai_db_address, "127.0.0.1:9005", "数据库 RPC 节点");
+DEFINE_string(registry_address, "http://dev-etcd:2379", "etcd 地址");
+DEFINE_string(ai_service, "aiService", "AI 服务注册名称");
+DEFINE_string(ai_address, "", "AI 注册地址，默认使用 dev-env-service 和监听端口");
+DEFINE_string(ai_db_address, "", "指定单个数据库节点，留空时通过 etcd 发现");
+DEFINE_string(db_service, "dbService", "数据库服务名称");
+DEFINE_string(file_service, "fileService", "文件服务名称");
+DEFINE_string(user_service, "userService", "用户服务名称");
+DEFINE_string(notify_service, "notifyService", "通知服务名称");
 DEFINE_string(ai_state_directory, "ai-service-state", "ModelBridge 持久化目录");
 DEFINE_string(ai_model_config, "ai-models.json", "服务端模型配置 JSON 路径，默认读取启动目录");
 DEFINE_uint32(ai_reply_timeout_ms, 120000, "整轮回复时限，单位毫秒");
@@ -49,84 +49,54 @@ int main(int argc, char **argv)
     using chat2data::Chat2DataException;
     using chat2data::ErrorCode;
 
+    // 让 ODB 事务和 ModelBridge 流式请求始终在同一系统线程内完成，避免跨线程的数据库连接和模型状态访问
+    gflags::SetCommandLineOption("usercode_in_pthread", "true");
     gflags::ParseCommandLineFlags(&argc, &argv, true);
     auto startup_error = ErrorCode::AI_PERSISTENCE_FAILED;
     try
     {
         const auto level = spdlog::level::from_str(FLAGS_log_level);
-        if ((level == spdlog::level::off && FLAGS_log_level != "off") ||
-            !chat2data::Utils::IsValidPort(FLAGS_ai_port) || FLAGS_ai_reply_timeout_ms == 0)
+        if (level == spdlog::level::off && FLAGS_log_level != "off")
             throw Chat2DataException(ErrorCode::AI_INVALID_INPUT);
         BreezeLog::Logger::setLevel(level);
         modelBridge::Logger::setLevel(level);
 
-        // 模型配置可用后再打开持久化目录，会话重启后使用同一份 SQLite 文件。
-        auto models = chat2data::LoadAIModels(FLAGS_ai_model_config);
-        INF("AI 模型配置已加载，模型数量 {}", models.size());
-        std::filesystem::create_directories(FLAGS_ai_state_directory);
-        const auto path = std::filesystem::path(FLAGS_ai_state_directory) / "modelbridge.db";
-        auto storage = std::make_shared<modelBridge::DataManager>(path.string());
+        // 将命令行参数交给构建器，模型文件和持久化目录沿用启动目录。
+        chat2data::AIServerConfig config{};
+        config.port = FLAGS_ai_port;
+        config.service_name = FLAGS_ai_service;
+        config.service_address = FLAGS_ai_address.empty() ? "dev-env-service:" + std::to_string(config.port) : FLAGS_ai_address;
+        config.registry_address = FLAGS_registry_address;
+        config.file_service = FLAGS_file_service;
+        config.db_service = FLAGS_db_service;
+        config.db_address = FLAGS_ai_db_address;
+        config.user_service = FLAGS_user_service;
+        config.notify_service = FLAGS_notify_service;
+        config.state_directory = FLAGS_ai_state_directory;
+        config.model_config = FLAGS_ai_model_config;
+        config.reply_timeout = std::chrono::milliseconds(FLAGS_ai_reply_timeout_ms);
 
-        // MySQL 保存业务会话的归属和状态，Redis 缓存会话元数据和模型目录。
-        BreezeODB::mysql_settings mysql;
-        mysql.host = FLAGS_mysql_host;
-        mysql.port = FLAGS_mysql_port;
-        mysql.db = FLAGS_mysql_database;
-        mysql.user = FLAGS_mysql_user;
-        mysql.passwd = FLAGS_mysql_password;
-        mysql.cset = "utf8mb4";
-        mysql.connection_pool_size = 3;
-        Breezeredis::redis_settings redis;
-        redis.host = FLAGS_redis_host;
-        redis.port = FLAGS_redis_port;
-        redis.db = FLAGS_redis_db;
-        redis.user = FLAGS_redis_user;
-        redis.passwd = FLAGS_redis_password;
-        redis.connection_pool_size = 3;
-
-        chat2data::AIData data(BreezeODB::DBFactory::mysql(mysql), Breezeredis::RedisFactory::create(redis), FLAGS_mysql_database);
-        // 启动恢复也会释放上次遗留的副本，先准备单节点信道。重试由删除流程决定。
-        brpc::Channel database;
-        brpc::ChannelOptions options;
-        options.max_retry = 0;
-        options.timeout_ms = 5000;
-        if (database.Init(FLAGS_ai_db_address.c_str(), &options) != 0)
-            throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
-        chat2data::AIDependencies dependencies;
-        dependencies.release_excel = [&database](const chat2Data::ReleaseExcelSessionRequest &request)
-        {
-            brpc::Controller controller;
-            chat2Data::ReleaseExcelSessionResponse response;
-            chat2Data::DatabaseService_Stub stub(&database);
-            stub.ReleaseExcelSession(&controller, &request, &response, nullptr);
-            if (controller.Failed())
-            {
-                WRN("调用 ReleaseExcelSession 失败，请求 ID {}，会话 ID {}，RPC 错误码 {}", request.request_id(), request.chat_session_id(), controller.ErrorCode());
-                throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
-            }
-            return response;
-        };
-        chat2data::AIBusiness business(std::move(data), std::move(storage), std::move(models), std::move(dependencies));
-        // 先补完上次中断的创建或删除，再开始监听。
-        business.Recover();
+        config.mysql.host = FLAGS_mysql_host;
+        config.mysql.port = FLAGS_mysql_port;
+        config.mysql.db = FLAGS_mysql_database;
+        config.mysql.user = FLAGS_mysql_user;
+        config.mysql.passwd = FLAGS_mysql_password;
+        config.mysql.cset = "utf8mb4";
+        config.mysql.connection_pool_size = 3;
+        config.redis.host = FLAGS_redis_host;
+        config.redis.port = FLAGS_redis_port;
+        config.redis.db = FLAGS_redis_db;
+        config.redis.user = FLAGS_redis_user;
+        config.redis.passwd = FLAGS_redis_password;
+        config.redis.connection_pool_size = 3;
 
         std::signal(SIGINT, HandleSignal);
         std::signal(SIGTERM, HandleSignal);
-        chat2data::AIServiceImpl service(business, std::chrono::milliseconds(FLAGS_ai_reply_timeout_ms));
-        // 服务对象由主函数持有，brpc 使用它处理请求和流回调。
-        brpc::Server server;
-        const auto address = "127.0.0.1:" + std::to_string(FLAGS_ai_port);
-        // 独立阶段仅监听本机，由本地 RPC 客户端验证业务。
-        if (server.AddService(&service, brpc::SERVER_DOESNT_OWN_SERVICE) != 0 || server.Start(address.c_str(), nullptr) != 0)
-            throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
-        INF("AI RPC 服务已启动，服务名 {}，监听地址 {}", "aiService", address);
+        auto server = chat2data::AIServerBuilder(std::move(config)).Build();
+        INF("AI RPC 服务已启动，服务名 {}，监听端口 {}", FLAGS_ai_service, FLAGS_ai_port);
         while (!exit_requested)
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        // 先停止接收请求，再等已有回复和流关闭回调收尾。
-        INF("收到退出信号，正在停止 RPC 服务 {}", "aiService");
-        server.Stop(0);
-        service.Drain();
-        server.Join();
+        INF("收到退出信号，正在停止 RPC 服务 {}", FLAGS_ai_service);
         return 0;
     }
     catch (const Chat2DataException &error)
@@ -135,7 +105,6 @@ int main(int argc, char **argv)
     }
     catch (const std::exception &)
     {
-        // 驱动和本地存储的异常统一沿用持久化错误码，日志输出项目定义的错误描述。
     }
     ERR("AI 服务错误码 {}，{}", static_cast<int>(startup_error), chat2data::error2String(startup_error));
     return 1;

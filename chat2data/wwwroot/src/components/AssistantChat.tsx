@@ -1,5 +1,5 @@
 import { aiEnabled } from "../lib/constants"
-import { ChevronDown, ChevronUp, Database, FileSpreadsheet } from "lucide-react"
+import { ChevronDown, ChevronUp, Database, FileSpreadsheet, MessageSquare } from "lucide-react"
 import { useId, useState } from "react"
 import { cn } from "../lib/utils"
 import type { AssistantSession } from "../hooks/useAssistantSession"
@@ -10,7 +10,7 @@ import { Button, ErrorState, ListSkeleton } from "./ui"
 
 type Props = {
   assistant: AssistantSession
-  kind: "excel" | "db"
+  kind: "excel" | "db" | "plain"
   busy?: boolean
   compact?: boolean
   onCreate: () => void
@@ -18,10 +18,10 @@ type Props = {
   onAttach?: () => void
 }
 
-// 两个工作台共用消息、模型选择和输入区，上传入口由 Excel 页提供。
+// 三种对话共用消息、模型选择和输入区，上传入口由 Excel 页提供。
 export function AssistantChat({ assistant, kind, busy, compact = false, onCreate, onSend, onAttach }: Props) {
   const { chat, models, sessionId, modelName, creating, history, retryHistory } = assistant
-  const Icon = kind === "excel" ? FileSpreadsheet : Database
+  const Icon = kind === "excel" ? FileSpreadsheet : kind === "db" ? Database : MessageSquare
   const [transcriptOpen, setTranscriptOpen] = useState(false)
   const transcriptId = useId()
   if (!aiEnabled) return (
@@ -44,7 +44,7 @@ export function AssistantChat({ assistant, kind, busy, compact = false, onCreate
         ) : !chat.messages.length ? (
           <div className="grid flex-1 content-center justify-items-center gap-5 px-6 pb-10 text-center">
             <span className="grid size-14 place-items-center rounded-2xl bg-verdant/10 text-verdant"><Icon className="size-7" strokeWidth={1.4} /></span>
-            <h2 className="text-2xl tracking-tight">{kind === "excel" ? "开始分析 Excel" : "开始查询数据库"}</h2>
+            <h2 className="text-2xl tracking-tight">{kind === "excel" ? "开始分析 Excel" : kind === "db" ? "开始查询数据库" : "开始对话"}</h2>
             {!sessionId && (
               <Button disabled={creating || !models.modelId || history.loading} onClick={onCreate}>
                 {creating ? "创建中…" : "新建会话"}
@@ -68,7 +68,7 @@ export function AssistantChat({ assistant, kind, busy, compact = false, onCreate
         streaming={chat.streaming}
         busy={busy || history.loading}
         disabled={!sessionId || history.loading}
-        placeholder={sessionId ? "你想了解数据中的什么？" : "请先新建会话"}
+        placeholder={!sessionId ? "请先新建会话" : kind === "plain" ? "输入你的问题" : "你想了解数据中的什么？"}
         onSend={onSend}
         onStop={chat.stop}
         onAttach={onAttach}

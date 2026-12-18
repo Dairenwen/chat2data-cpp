@@ -23,6 +23,8 @@ await context.route('**/api/**', async route => {
   }
   let result = {}, extra = {}, errorCode = 0, errorMsg = '', status = 200
   if (path === '/api/user/session/login') {}
+  else if (path === '/api/ai/models') result = { modelList: [{ modelConfigId: 'test', modelName: '测试模型', modelDesc: '' }] }
+  else if (path === '/api/ai/chatSessionLists') result = { chatSessionLists: [] }
   else if (path === '/api/user/logout') {
     if (logoutFailure) {
       logoutFailure = false
@@ -187,7 +189,7 @@ try {
   await dragLeft(dataDivider, mainBox.x + 35)
   await page.getByRole('button', { name: '退出全屏视图' }).waitFor()
   await page.waitForFunction(() => document.querySelector('.app-sidebar').getBoundingClientRect().width === 0)
-  await page.getByText('AI 分析待开放', { exact: true }).waitFor()
+  await page.getByText('展开对话', { exact: true }).waitFor()
 
   const tableRegion = page.getByRole('region', { name: '工作表数据' })
   const tableRows = tableRegion.locator('tbody tr')
@@ -245,7 +247,7 @@ try {
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: '下载 样例.xlsx', exact: true }).click()
   assert.equal((await download).suggestedFilename(), '样例.xlsx')
-  assert.equal(await page.getByRole('button', { name: '删除 样例.xlsx', exact: true }).isDisabled(), true)
+  assert.equal(await page.getByRole('button', { name: '删除 样例.xlsx', exact: true }).isDisabled(), false)
   await go('db')
   await connectMySql()
   const tableColumns = page.getByLabel('切换数据表')
@@ -337,11 +339,12 @@ try {
   await page.getByText('数据库连接已失效，请重新连接。', { exact: true }).waitFor()
   assert.equal(await page.evaluate(() => sessionStorage.getItem('chat2data.dbConnection')), null)
   await go('history')
-  await page.getByText('AI 会话待开放', { exact: true }).waitFor()
+  await page.getByText('还没有历史会话', { exact: true }).waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   await go('excel')
+  await page.getByRole('button', { name: '数据', exact: true }).click()
   await page.getByRole('button', { name: '选择文件', exact: true }).waitFor({ state: 'visible' })
-  assert.equal(requests.filter(item => item.path.startsWith('/api/ai/') || item.path === '/api/file/chat/map').length, 0)
+  assert.ok(requests.some(item => item.path === '/api/ai/models'))
   await go('profile')
   await page.getByRole('button', { name: '深色', exact: true }).click()
   assert.equal(await page.locator('html').evaluate(el => el.classList.contains('dark')), true)

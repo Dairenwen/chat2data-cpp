@@ -1,7 +1,7 @@
 // Hash 路由：网关没有 SPA 回退，使用 #/route?key=value 形式，刷新和直接访问均可加载。
 import { useSyncExternalStore } from "react"
 
-export const routes = ["excel", "db", "files", "history", "profile"] as const
+export const routes = ["plain", "excel", "db", "files", "history", "profile"] as const
 export type Route = (typeof routes)[number]
 
 function subscribe(callback: () => void) {

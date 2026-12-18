@@ -1,6 +1,6 @@
 // SSE 流式封装：sendStreamMessage 是 POST 请求，使用 fetch-event-source 解析。
 import { fetchEventSource } from "@microsoft/fetch-event-source"
-import type { ToolActivity } from "./ai"
+import type { AnalysisResult, ToolActivity } from "./ai"
 import { ApiError, getSessionId, isSessionInvalid, isUnavailableReply, newRequestId, reportSessionInvalid, unavailableError } from "./client"
 
 const path = "/api/ai/sendStreamMessage"
@@ -16,6 +16,7 @@ export type StreamParams = {
 
 export type StreamHandlers = {
   onDelta: (text: string) => void
+  onAnalysis: (result: AnalysisResult) => void
   onToolActivity: (activity: ToolActivity) => void
   onDone: () => void
   onError: (error: ApiError) => void
@@ -66,18 +67,20 @@ export function sendStreamMessage(params: StreamParams, handlers: StreamHandlers
       throw await openError(response)
     },
     onmessage(event) {
-      if (finished) return
+      // 保活注释也会触发空事件，只解析带数据的帧。
+      if (finished || !event.data) return
       if (event.data === "[DONE]") {
         finish()
         return
       }
-      let frame: { content?: string; toolActivity?: ToolActivity; errorCode?: number; errorMsg?: string }
+      let frame: { analysisResult?: AnalysisResult; content?: string; toolActivity?: ToolActivity; errorCode?: number; errorMsg?: string }
       try {
         frame = JSON.parse(event.data)
       } catch {
         throw new ApiError("流式响应格式有误。", "format")
       }
       if (frame.errorCode) throw businessError(frame.errorCode, frame.errorMsg ?? "", 0)
+      if (frame.analysisResult) handlers.onAnalysis(frame.analysisResult)
       if (frame.toolActivity) handlers.onToolActivity(frame.toolActivity)
       if (frame.content) handlers.onDelta(frame.content)
     },

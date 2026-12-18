@@ -11,4 +11,4 @@ export const excelExt = "xlsx"
 export const sqliteExt = "db"
 
 // AI 服务开放后统一启用会话入口，文件与数据库操作独立可用。
-export const aiEnabled = false
+export const aiEnabled = true

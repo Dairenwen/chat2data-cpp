@@ -1,34 +1,24 @@
 // 历史会话：按今天、昨天、近 7 天、更早分组，带搜索；悬停显示删除，删除需二次确认。
-// 会话列表接口不返回会话类型，点击时先读取历史消息，按 sessionType 决定打开 Excel 还是 DB 页。
 import { aiEnabled } from "../lib/constants"
 import * as Dialog from "@radix-ui/react-dialog"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Search, Trash2 } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
-import { ai, sessionTypes } from "../api/ai"
+import { useMemo, useState } from "react"
+import { ai } from "../api/ai"
 import type { ChatSession } from "../api/ai"
 import { errorMessage } from "../api/client"
 import { PageLayout } from "../components/PageLayout"
 import { Badge, Button, EmptyState, ErrorState, Input, ListSkeleton } from "../components/ui"
-import { type Route, navigate, useHashRoute } from "../lib/router"
+import { navigate } from "../lib/router"
 import { dateGroup, dateGroups, formatDateTime } from "../lib/utils"
 import { toast } from "../store/toast"
 
-const typeLabel: Record<string, string> = { excel: "Excel", db: "DB" }
+const typeLabel: Record<string, string> = { excel: "Excel", db: "DB", plain: "普通对话" }
 
 export function HistoryPage() {
-  const { query } = useHashRoute()
-  const openId = query.get("open")
   const queryClient = useQueryClient()
   const [search, setSearch] = useState("")
   const [removing, setRemoving] = useState<ChatSession | null>(null)
-  const [opening, setOpening] = useState("")
-  const openingRequest = useRef(0)
-  // 离开页面后使正在读取的历史失效，避免旧响应再次触发跳转。
-  useEffect(() => () => { openingRequest.current++ }, [])
-  // 已读取到的会话类型，用于徽标展示。
-  const [types, setTypes] = useState<Record<string, string>>({})
-
   const list = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions, enabled: aiEnabled })
 
   const remove = useMutation({
@@ -40,29 +30,6 @@ export function HistoryPage() {
     },
     onError: (failure) => toast.error(errorMessage(failure)),
   })
-
-  async function open(chatSessionId: string) {
-    const current = ++openingRequest.current
-    setOpening(chatSessionId)
-    try {
-      const data = await ai.history(chatSessionId)
-      if (current !== openingRequest.current) return
-      const type = (data.sessionType ?? "").toLowerCase()
-      setTypes((current) => ({ ...current, [chatSessionId]: type }))
-      const target: Route = type === sessionTypes.db ? "db" : "excel"
-      navigate(target, { open: chatSessionId })
-    } catch (failure) {
-      if (current === openingRequest.current) toast.error(errorMessage(failure))
-    } finally {
-      if (current === openingRequest.current) setOpening("")
-    }
-  }
-
-  // 从侧栏“最近会话”进入：直接打开该会话。
-  useEffect(() => {
-    if (aiEnabled && openId) void open(openId)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openId])
 
   const groups = useMemo(() => {
     const keyword = search.trim().toLowerCase()
@@ -86,7 +53,7 @@ export function HistoryPage() {
         {list.isPending ? <ListSkeleton /> : list.isError ? (
           <ErrorState error={list.error} onRetry={() => void list.refetch()} />
         ) : !list.data.length ? (
-          <EmptyState title="还没有历史会话" hint="在智能 Excel 助手或智能 DB 助手中新建会话后会显示在这里。" />
+          <EmptyState title="还没有历史会话" hint="新建的会话会显示在这里。" />
         ) : !groups.length ? (
           <EmptyState title="没有匹配的会话" hint="换一个关键词试试。" />
         ) : groups.map((group) => (
@@ -95,12 +62,11 @@ export function HistoryPage() {
             {group.items.map((item) => {
               // 会话标题默认取第一条消息的前 20 个字。
               const title = (item.title || item.firstUserMessageContent || "新会话").slice(0, 20)
-              const type = types[item.chatSessionId]
+              const type = item.sessionType
               return (
                 <div key={item.chatSessionId} className="group relative rounded-xl transition-ui hover:bg-card">
                   <button
-                    disabled={opening === item.chatSessionId}
-                    onClick={() => void open(item.chatSessionId)}
+                    onClick={() => navigate(type, { open: item.chatSessionId })}
                     className="grid w-full gap-1 px-4 py-4 pr-14 text-left"
                   >
                     <span className="flex items-center gap-2">

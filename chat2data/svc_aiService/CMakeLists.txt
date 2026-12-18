@@ -1,4 +1,5 @@
 include("${BREEZEKIT_SOURCE_DIR}/cmake/dependencies/rpc.cmake")
+include("${BREEZEKIT_SOURCE_DIR}/cmake/dependencies/etcd.cmake")
 
 set(MODELBRIDGE_SOURCE_DIR "${PROJECT_SOURCE_DIR}/../../libSource/ModelBridge" CACHE PATH "ModelBridge checkout")
 
@@ -32,12 +33,14 @@ target_link_libraries(ai_service_rpc
     PRIVATE file_entities gflags BreezeDep::leveldb OpenSSL::SSL OpenSSL::Crypto
             ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
 
-add_executable(ai_service main.cpp
+add_executable(ai_service main.cpp aiServer.cpp
+    "${BREEZEKIT_SOURCE_DIR}/source/BreezeEtcd.cpp"
+    "${BREEZEKIT_SOURCE_DIR}/source/BreezeRPC.cpp"
     "${BREEZEKIT_SOURCE_DIR}/source/BreezeODB.cpp"
     "${BREEZEKIT_SOURCE_DIR}/source/BreezeRedis.cpp")
 set_target_properties(ai_service PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(ai_service PRIVATE "${BREEZEKIT_SOURCE_DIR}/source")
-target_link_libraries(ai_service PRIVATE ai_service_rpc gflags)
+target_link_libraries(ai_service PRIVATE ai_service_rpc gflags etcd-cpp-api Boost::boost)
 
 if(BUILD_TESTING)
     find_package(GTest REQUIRED)

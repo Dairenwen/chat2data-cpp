@@ -16,7 +16,7 @@ add_library(file_business STATIC
 set_target_properties(file_business PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(file_business PRIVATE "${BREEZEKIT_SOURCE_DIR}/source")
 target_link_libraries(file_business PUBLIC file_data BreezeDep::brpc file_service_proto excel_parse_service_proto
-    PRIVATE db_service_proto BreezeDep::fdfsclient BreezeDep::fastcommon gflags BreezeDep::leveldb OpenSSL::SSL OpenSSL::Crypto
+    PRIVATE db_service_proto ai_service_proto BreezeDep::fdfsclient BreezeDep::fastcommon gflags BreezeDep::leveldb OpenSSL::SSL OpenSSL::Crypto
             ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
 
 add_library(file_service_rpc STATIC fileServiceImpl.cpp)

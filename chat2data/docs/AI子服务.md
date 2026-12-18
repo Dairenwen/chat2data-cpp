@@ -164,12 +164,12 @@ sequenceDiagram
 
 ## 5. 程序主流程
 
-AI 进程接入后沿用现有子服务的启动与退出流程。
+AI 进程沿用现有子服务的启动与退出流程。
 
 1. `main.cpp` 通过 gflags 读取启动参数，配置 BreezeLog，注册 `SIGINT` 和 `SIGTERM` 处理函数。
-2. 构建器初始化 MySQL、Redis 和 ModelBridge。MySQL 保存业务会话，Redis 提供缓存，ModelBridge 打开服务专用的 SQLite 文件。随后加载模型配置，创建业务及 RPC 对象。
-3. 先按 `--ai_db_address` 初始化数据库信道，再处理未完成的创建和删除。存在待释放的 Excel 会话时，数据库节点需要在 AI 恢复前就绪。恢复完成后启动 brpc 监听。其他服务发现和 etcd 注册留到联调阶段。
-4. 收到退出信号后，主线程停止续租和接收新请求，在退出时限内处理在途请求和连接关闭，再释放服务发现、数据库和 ModelBridge 对象。
+2. `main.cpp` 组装 `AIServerConfig`，由 [AIServerBuilder](../svc_aiService/aiServer.cpp) 加载模型配置并初始化 MySQL、Redis 和 ModelBridge。MySQL 保存业务会话，Redis 提供缓存，ModelBridge 打开服务专用的 SQLite 文件。
+3. 通过 etcd 发现文件、数据库、用户和通知节点，再处理未完成的创建和删除。存在待释放的 Excel 会话时，数据库节点需要在 AI 恢复前就绪。恢复完成后启动 brpc 监听并注册 AI 节点。
+4. 收到退出信号后，主线程退出等待循环，`AIServer` 析构时停止续租和监听，通过 `Drain()` 等待回复和关闭回调完成，再释放服务发现、数据库和 ModelBridge 对象。
 
 注册键使用 `/aiService/节点标识`，值为网关与文件子服务可访问的 RPC 地址。 [文件服务生命周期](../svc_fileService/fileServer.cpp) · [网关启动配置](../svc_gatewayService/main.cpp)
 
@@ -179,7 +179,7 @@ AI 进程接入后沿用现有子服务的启动与退出流程。
 
 | 参数或配置                                                                     | 规划值或来源                                            | 说明                                                                                      |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `--ai_db_address` | `127.0.0.1:9005` | 当前独立运行时，`ReleaseExcelSession` 访问持有工作副本的数据库服务节点，启动恢复前建立信道 |
+| `--ai_db_address` | 空 | 默认发现数据库节点。指定地址时，查询、写入和 `ReleaseExcelSession` 统一使用该节点 |
 | `--ai_port`                                                                  | `9006`                                                | brpc 监听端口                                                                             |
 | `--ai_service`、`--ai_address`                                             | `aiService`、空值时使用 `dev-env-service:<ai_port>` | etcd 注册名及调用方可达的地址                                                             |
 | `--registry_address`                                                         | `http://dev-etcd:2379`                                | 服务注册与发现使用的 etcd 端点                                                            |
@@ -217,7 +217,7 @@ cmake --build build --target ai_service_proto ai_entities ai_schema
 
 `ai_service` 链接 `ModelBridge::modelbridge_sdk`、业务会话 ODB 映射和各下游协议库。构建时使用 ModelBridge 发布包配套的 cpp-httplib 头文件。 [ModelBridge 源码构建说明](../../../libSource/ModelBridge/Release/README.md)
 
-独立运行前按建表文档准备 `tbl_chatSession`，确认 MySQL、Redis 与所配置的模型地址可达。当前服务在本机回环地址监听，重启时继续使用同一持久化目录。 [数据库建表操作](数据库建表操作.md)
+独立运行前按建表文档准备 `tbl_chatSession`，确认 MySQL、Redis 与所配置的模型地址可达。监听端口须允许网关和文件服务访问，重启时继续使用同一持久化目录。 [数据库建表操作](数据库建表操作.md)
 
 ```bash
 cmake --build build --target ai_service
@@ -226,13 +226,13 @@ cp -n svc_aiService/ai-models.example.json ai-models.json
 ./build/svc_aiService/ai_service
 ```
 
-当前进程通过内部 RPC 调用数据库服务释放单条 Excel 会话副本。联调阶段再接入网关、文件关联、数据读写和结果邮件。
+在项目根目录运行 `./start_services.sh` 可按顺序启动各服务。脚本优先使用项目根目录的 `ai-models.json`，单独启动 AI 时默认读取启动目录的同名文件。
 
 ## 7. 测试
 
 ### 7.1 现有检查
 
-协议和 ODB 通过 §6.2 的目标验证。文件和数据库现有用例覆盖多工作表预览、表查询和文件清理流程。网关用例检查 AI 路由当前的占位响应。 [文件服务测试](../tests/svc_fileService/fileService_test.cpp) · [数据库服务测试](../tests/svc_dbService/dbService_test.cpp) · [网关测试](../tests/svc_gatewayService/gateway_test.cpp)
+协议和 ODB 通过 §6.2 的目标验证。文件和数据库现有用例覆盖多工作表预览、表查询和文件清理流程。网关用例检查登录参数，[浏览器联调](../wwwroot/tests/ai-integration.mjs)验证真实模型对话、文件关联、结果图表和副本写入。 [文件服务测试](../tests/svc_fileService/fileService_test.cpp) · [数据库服务测试](../tests/svc_dbService/dbService_test.cpp) · [网关测试](../tests/svc_gatewayService/gateway_test.cpp)
 
 ```bash
 cmake --build build --target ai_service_test file_service_test db_service_test gateway_test

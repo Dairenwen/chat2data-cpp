@@ -4,6 +4,7 @@
 #include "BreezeLog.hpp"
 #include "BreezeRPC.hpp"
 #include "dbService.pb.h"
+#include "aiService.pb.h"
 #include "errorHandler.hpp"
 #include "utils.hpp"
 
@@ -52,8 +53,8 @@ namespace chat2data
         class RpcFileDownstream final : public FileDownstream
         {
         public:
-            RpcFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service, std::string db_service)
-                : _channels(std::move(channels)), _excel_service(std::move(excel_service)), _db_service(std::move(db_service))
+            RpcFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service, std::string db_service, std::string ai_service)
+                : _channels(std::move(channels)), _excel_service(std::move(excel_service)), _db_service(std::move(db_service)), _ai_service(std::move(ai_service))
             {
             }
 
@@ -199,11 +200,47 @@ namespace chat2data
                 return response.result().in_use();
             }
 
-            // AI 依赖保留占位实现，等待接通：
-            void UpdateSessionFile(const FileInfoEntity &, const std::string &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
-            void DeleteFileChatSessions(const FileInfoEntity &) override { throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_DEPENDENCY_FAILED); }
+            // 文件归属由本服务核对，AI 在自己的事务内检查会话和文件状态。
+            void UpdateSessionFile(const FileInfoEntity &file, const std::string &chat_id) override
+            {
+                chat2Data::UpdateSessionFileRequest request;
+                request.set_chat_session_id(chat_id);
+                CallAI(file, request, &chat2Data::AIService_Stub::UpdateSessionFile);
+            }
+
+            // 先清理该文件关联的全部会话，成功后文件业务再清理导入表和原件。
+            void DeleteFileChatSessions(const FileInfoEntity &file) override
+            {
+                chat2Data::DeleteFileChatSessionsRequest request;
+                CallAI(file, request, &chat2Data::AIService_Stub::DeleteFileChatSessions);
+            }
 
         private:
+            template <typename Request, typename Response>
+            void CallAI(const FileInfoEntity &file, Request &request, void (chat2Data::AIService_Stub::*method)(google::protobuf::RpcController *, const Request *, Response *, google::protobuf::Closure *))
+            {
+                auto channel = _channels->getNode(_ai_service);
+                if (!channel)
+                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                request.set_request_id(Utils::GenerateUUID());
+                request.set_user_id(file.userId);
+                request.set_file_id(file.fileId);
+                brpc::Controller controller;
+                controller.set_max_retry(0);
+                Response response;
+                chat2Data::AIService_Stub stub(channel.get());
+                (stub.*method)(&controller, &request, &response, nullptr);
+                if (controller.Failed() || response.request_id() != request.request_id())
+                {
+                    WRN("调用 AI 会话服务失败，请求 ID {}，文件 ID {}，RPC 错误码 {}", request.request_id(), file.fileId, controller.ErrorCode());
+                    throw Chat2DataException(ErrorCode::FILE_DEPENDENCY_FAILED);
+                }
+                if (response.error_code() == static_cast<int>(ErrorCode::AI_SESSION_BUSY))
+                    throw Chat2DataException(ErrorCode::FILE_BUSY);
+                if (response.error_code())
+                    throw Chat2DataException(static_cast<ErrorCode>(response.error_code()));
+            }
+
             // 获取数据库服务的已发现节点
             std::shared_ptr<brpc::Channel> DatabaseChannel() const
             {
@@ -270,6 +307,7 @@ namespace chat2data
             std::shared_ptr<SvcChannels> _channels;
             std::string _excel_service;
             std::string _db_service;
+            std::string _ai_service;
         };
     }
 
@@ -279,8 +317,8 @@ namespace chat2data
         return {FDFSClient::upload_from_buff, FDFSClient::download_to_buff, RemoveOriginal};
     }
 
-    std::unique_ptr<FileDownstream> MakeFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service, std::string db_service)
+    std::unique_ptr<FileDownstream> MakeFileDownstream(std::shared_ptr<SvcChannels> channels, std::string excel_service, std::string db_service, std::string ai_service)
     {
-        return std::make_unique<RpcFileDownstream>(std::move(channels), std::move(excel_service), std::move(db_service));
+        return std::make_unique<RpcFileDownstream>(std::move(channels), std::move(excel_service), std::move(db_service), std::move(ai_service));
     }
 }

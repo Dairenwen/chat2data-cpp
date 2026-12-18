@@ -187,7 +187,7 @@ namespace chat2data
         RunFileRpc(*request, *response, done, "HandleFileChatSessionMap", &request->file_id(),
                    [&](const std::string &file_id)
                    {
-                       if (request->chat_session_id().empty() || request->chat_session_id().size() > 32)
+                       if (request->chat_session_id().empty() || request->chat_session_id().size() > 128)
                            throw chat2data::Chat2DataException(chat2data::ErrorCode::FILE_INVALID_INPUT);
                        _business.HandleFileChatSessionMap(request->user_id(), file_id, request->chat_session_id());
                    });

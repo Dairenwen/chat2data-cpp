@@ -22,6 +22,7 @@ import { toast } from "../store/toast"
 export function DbPage() {
   const { query } = useHashRoute()
   const fileParam = query.get("file")
+  const viewingHistory = query.has("open")
   // 从文件详情取得名称与大小，连接确认页展示服务端保存的信息。
   const selectedFile = useQuery({
     queryKey: ["fileInfo", fileParam],
@@ -46,7 +47,9 @@ export function DbPage() {
       setTab("data")
       if (useDb.getState().connection && query.get("new")) setEntered(true)
     },
-    onHistory: () => {
+    onHistory: (history) => {
+      // 历史只保存表名，继续查询时使用当前登录用户的有效连接。
+      setTable(history.dbConnectionInfo ? JSON.parse(history.dbConnectionInfo).tableName : "")
       if (useDb.getState().connection) setEntered(true)
     },
   })
@@ -87,14 +90,14 @@ export function DbPage() {
     if (useDb.getState().connection?.connectionId !== id) return
     setConnection(null)
     setEntered(false)
-    resetSession()
+    if (!viewingHistory) resetSession()
     setTable("")
     setView("backup")
     queryClient.removeQueries({ queryKey: ["dbTable", id] })
     queryClient.removeQueries({ queryKey: ["dbTables", id] })
     queryClient.removeQueries({ queryKey: ["dbStatus", id] })
     if (unavailable) toast.info("数据库连接已失效，请重新连接。")
-  }, [queryClient, resetSession, setConnection])
+  }, [queryClient, resetSession, setConnection, viewingHistory])
 
   // 表列表、状态和预览都可能先发现连接已被服务端回收。
   const unavailable = [tables.error, status.error, data.error].some(isConnectionUnavailable)
@@ -158,7 +161,7 @@ export function DbPage() {
   }
 
   if (!connection || !entered || switching || fileParam) {
-    return (
+    const form = (
       <PageLayout title={connection ? "数据库连接" : "连接数据库"} className="@container grid gap-6">
         {connection && (
           <DbConnectionCard
@@ -196,6 +199,14 @@ export function DbPage() {
         )}
       </PageLayout>
     )
+    // 断开连接后仍能查看历史和图表，重新连接后继续询问。
+    if (!connection && viewingHistory && !fileParam) {
+      return <AssistantWorkbench title="智能 DB 助手" data={form} dataLabel="连接数据库"
+        chat={(compact) => <AssistantChat assistant={assistant} compact={compact} kind="db" busy
+          onCreate={() => void assistant.createSession()} onSend={(text) => assistant.send(text)} />}
+        analysis={<AnalysisPanel result={chat.analysisResult} />} tab={tab} onTabChange={setTab} />
+    }
+    return form
   }
 
   const toolbar = (
@@ -205,7 +216,7 @@ export function DbPage() {
         aria-label="切换数据表"
         value={current}
         disabled={!tables.data?.length}
-        onChange={(event) => setTable(event.target.value)}
+        onChange={(event) => { setTable(event.target.value); setView("backup") }}
         className="h-8 max-w-40 rounded-md border bg-card px-2 text-sm"
       >
         {(tables.data ?? []).map((name) => <option key={name} value={name}>{name}</option>)}
@@ -266,6 +277,7 @@ export function DbPage() {
       compact={compact}
       assistant={assistant}
       kind="db"
+      busy={!current || !!operation}
       onCreate={() => void assistant.createSession()}
       onSend={(text) => assistant.send(text, { connectionId, tableName: current || undefined })}
     />
@@ -278,7 +290,7 @@ export function DbPage() {
       data={preview}
       dataLabel="表预览"
       dataToolbar={toolbar}
-      analysis={<AnalysisPanel />}
+      analysis={<AnalysisPanel result={assistant.chat.analysisResult} />}
       tab={tab}
       onTabChange={setTab}
     />

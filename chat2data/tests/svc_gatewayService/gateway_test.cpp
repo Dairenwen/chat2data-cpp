@@ -262,9 +262,9 @@ namespace
         EXPECT_LE(body["timestamp"].asInt64(), after + 1);
     }
 
-    TEST_F(GatewayHttpTest, UnimplementedFileAndAiRoutesHavePlaceholders)
+    TEST_F(GatewayHttpTest, FileMapAndAiRoutesRequireSession)
     {
-        // 占位路由通过公共响应回传 JSON 中的请求 ID。
+        // 文件关联和 AI 接口在转发前检查登录凭据，回传本次请求 ID。
         const char *routes[] = {
             "/api/file/chat/map", "/api/ai/models", "/api/ai/session/create", "/api/ai/chatSessionLists",
             "/api/ai/history", "/api/ai/delete", "/api/ai/sendStreamMessage"};
@@ -274,17 +274,17 @@ namespace
         for (const auto *path : routes)
         {
             SCOPED_TRACE(path);
-            const auto response = client.Post(path, R"({"requestId":"placeholder-json"})", "application/json");
+            const auto response = client.Post(path, R"({"requestId":"missing-session"})", "application/json");
             ASSERT_TRUE(response);
-            EXPECT_EQ(response->status, 501);
+            EXPECT_EQ(response->status, 400);
             EXPECT_EQ(response->get_header_value("Content-Type"), "application/json; charset=utf-8");
             Json::Value body;
             Json::CharReaderBuilder reader;
             std::istringstream input(response->body);
             ASSERT_TRUE(Json::parseFromStream(reader, input, &body, nullptr));
-            EXPECT_EQ(body["requestId"].asString(), "placeholder-json");
-            EXPECT_EQ(body["errorCode"].asInt(), 701);
-            EXPECT_EQ(body["errorMsg"].asString(), "后端接口暂未接通");
+            EXPECT_EQ(body["requestId"].asString(), "missing-session");
+            EXPECT_EQ(body["errorCode"].asInt(), std::string(path) == "/api/file/chat/map" ? 200 : 600);
+            EXPECT_FALSE(body["errorMsg"].asString().empty());
             EXPECT_FALSE(body.isMember("result"));
         }
     }

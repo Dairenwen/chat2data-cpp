@@ -34,10 +34,8 @@ npm run build
 
 ## 联调说明
 
-- 网关占位路由返回 `501`，前端显示“后端接口暂未接通：<接口路径>”。前端兼容旧网关的 `200` 空响应体和 `404`。
-- `sessionId` 保存在 `localStorage`；数据库密码只在内存中使用。
-- 接口设计未定义分析任务、关键发现、总结和可视化的 SSE 字段，结果分析区暂显示空状态，`ChartRenderer` 仅识别 `{ type, data: [{ name, value }] }`。
-- DB 场景的 `sessionType` 取值（当前使用 `db`）待后端确认。
+- `sessionId` 保存在 `localStorage`，数据库密码只在内存中使用。
+- 支持 `plain`、`excel`、`db` 三种会话。正文、图表和工具进度通过 SSE 到达，刷新后通过历史接口恢复。写入前请核对计划并发送带编号的确认消息。
 
 ## 当前接通范围
 
@@ -45,7 +43,7 @@ npm run build
 
 从“我的文件”打开 SQLite 后点击连接。已有连接时先显示连接卡片，断开后可连接选中的文件，保持每次连接都有对应的断开入口。
 
-AI 功能由 `src/lib/constants.ts` 的 `aiEnabled` 控制，当前保持关闭，页面显示待开放提示。Excel 删除依赖后端 AI 会话清理，入口在该依赖开放后启用。SQLite 占用错误由网关返回并在页面展示。
+Excel 文件关联会话后可以提问。删除文件会一起清理对应会话，清理中断时可以在原浏览器继续删除。SQLite 占用错误由网关返回并在页面展示。
 
 ## 浏览器流程回归
 
@@ -57,3 +55,13 @@ AI 功能由 `src/lib/constants.ts` 的 `aiEnabled` 控制，当前保持关闭�
 npm run build
 node tests/frontend-flows.mjs http://127.0.0.1:4173
 ```
+
+### 真实 AI 联调
+
+使用 Node.js 22.13 及以上版本和独立测试账号，在当前终端为 `CHAT2DATA_TEST_SESSION` 设置测试登录会话 ID。启动各服务并配置可用模型后，执行以下命令，参数与上面的浏览器回归一致。
+
+```bash
+node tests/ai-integration.mjs http://127.0.0.1:9000
+```
+
+用例直接访问网关，检查多轮回复、Excel 多工作表、SQLite 读写、图表和历史恢复。运行结束后清理本次创建的文件、会话和连接。仅在通知服务连接本地 SMTP 测试收件器的环境，可额外设置 `CHAT2DATA_TEST_LOCAL_SMTP=1` 验证邮件调用和历史展示。

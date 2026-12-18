@@ -1,5 +1,10 @@
 #include "gatewayServiceImpl.hpp"
 #include "dbService.pb.h"
+#include "aiService.pb.h"
+#include <brpc/stream.h>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include "errorHandler.hpp"
 #include "fileService.pb.h"
 #include "userService.pb.h"
@@ -19,6 +24,7 @@
 DECLARE_string(user_service);
 DECLARE_string(file_service);
 DECLARE_string(db_service);
+DECLARE_string(ai_service);
 DECLARE_int32(get_code_rpc_timeout_ms);
 
 namespace chat2data
@@ -64,15 +70,6 @@ namespace chat2data
         void ReplyError(httplib::Response &response, int status, const std::string &request_id, ErrorCode code)
         {
             Reply(response, status, request_id, static_cast<int>(code), chat2data::error2String(code));
-        }
-
-        // 优先使用查询参数中的请求 ID，JSON 请求也可从请求体取值。
-        void ReplyNotImplemented(const httplib::Request &request, httplib::Response &response)
-        {
-            auto request_id = request.get_param_value("requestId");
-            if (request_id.empty() && request.get_header_value("Content-Type").find("application/json") == 0)
-                request_id = Utils::ReadJsonString(Utils::ParseJsonObject(request.body), "requestId");
-            ReplyError(response, 501, request_id, ErrorCode::GATEWAY_NOT_IMPLEMENTED);
         }
 
         // 使用模版函数定义用户服务的 RPC 方法类型，便于后续调用
@@ -555,6 +552,267 @@ namespace chat2data
             user["email"] = info.email();
             return data;
         }
+
+        using chat2Data::AIService_Stub;
+
+        // HTTP 入口只接受登录会话，用户身份由用户服务返回。
+        template <typename Request>
+        std::shared_ptr<brpc::Channel> PrepareAI(SvcChannels &channels, const Json::Value &body,
+                                                 httplib::Response &response, Request &rpc, bool valid)
+        {
+            rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
+            rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
+            if (!valid || rpc.request_id().empty() || rpc.session_id().empty())
+            {
+                ReplyError(response, 400, rpc.request_id(), ErrorCode::AI_INVALID_INPUT);
+                return {};
+            }
+            std::string user;
+            if (!ReadAuthorizedUser(channels, rpc.request_id(), rpc.session_id(), response, user))
+                return {};
+            rpc.set_user_id(user);
+            auto channel = channels.getNode(FLAGS_ai_service);
+            if (!channel)
+                ReplyError(response, 503, rpc.request_id(), ErrorCode::AI_DEPENDENCY_FAILED);
+            return channel;
+        }
+
+        // 普通请求和流式握手共用回执校验，业务错误原样返回。
+        template <typename Response>
+        bool CheckAI(httplib::Response &response, const std::string &id,
+                     const brpc::Controller &controller, const Response &result)
+        {
+            // AI 拒绝握手时 brpc 也会报告流未建立，优先转发本次请求的业务错误。
+            if (result.request_id() == id && result.error_code())
+            {
+                Reply(response, 200, id, result.error_code(), result.error_msg());
+                return false;
+            }
+            if (controller.Failed() || result.request_id() != id)
+            {
+                WRN("AI RPC 调用失败，请求 ID {}，RPC 错误码 {}", id, controller.ErrorCode());
+                ReplyError(response, 502, id, ErrorCode::AI_DEPENDENCY_FAILED);
+                return false;
+            }
+            return true;
+        }
+
+        template <typename Request, typename Response>
+        void ForwardAI(SvcChannels &channels, const Json::Value &body, httplib::Response &response,
+                       Request &rpc, bool valid,
+                       void (AIService_Stub::*method)(google::protobuf::RpcController *, const Request *,
+                                                      Response *, google::protobuf::Closure *),
+                       Json::Value (*make_result)(const Response &) = nullptr)
+        {
+            auto channel = PrepareAI(channels, body, response, rpc, valid);
+            if (!channel)
+                return;
+            AIService_Stub stub(channel.get());
+            brpc::Controller controller;
+            controller.set_max_retry(0);
+            Response result;
+            (stub.*method)(&controller, &rpc, &result, nullptr);
+            if (CheckAI(response, rpc.request_id(), controller, result))
+                Reply(response, 200, rpc.request_id(), 0, "", make_result ? make_result(result) : Json::Value{});
+        }
+
+        const char *SceneName(chat2Data::AIChatSessionType type)
+        {
+            if (type == chat2Data::AI_CHAT_SESSION_TYPE_DB)
+                return "db";
+            return type == chat2Data::AI_CHAT_SESSION_TYPE_EXCEL ? "excel" : "plain";
+        }
+
+        Json::Value Models(const chat2Data::GetModelsResponse &response)
+        {
+            Json::Value data;
+            auto &list = data["modelList"] = Json::Value(Json::arrayValue);
+            for (const auto &model : response.result().model_list())
+            {
+                auto &item = list.append(Json::Value{});
+                item["modelConfigId"] = model.model_config_id();
+                item["modelName"] = model.model_name();
+                item["modelDesc"] = model.model_desc();
+            }
+            return data;
+        }
+
+        Json::Value CreatedSession(const chat2Data::CreateChatSessionResponse &response)
+        {
+            Json::Value data;
+            data["chatSessionId"] = response.result().chat_session_id();
+            data["modelConfigId"] = response.result().model_config_id();
+            data["modelName"] = response.result().model_name();
+            return data;
+        }
+
+        Json::Value Sessions(const chat2Data::GetSessionsResponse &response)
+        {
+            Json::Value data;
+            auto &list = data["chatSessionLists"] = Json::Value(Json::arrayValue);
+            for (const auto &session : response.result().chat_session_lists())
+            {
+                auto &item = list.append(Json::Value{});
+                item["chatSessionId"] = session.chat_session_id();
+                item["sessionType"] = SceneName(session.session_type());
+                item["modelName"] = session.model_name();
+                item["title"] = session.title();
+                item["createdAt"] = Json::Int64(session.created_at());
+                item["updatedAt"] = Json::Int64(session.updated_at());
+                item["messageCount"] = session.message_count();
+                item["firstUserMessageContent"] = session.first_user_message_content();
+            }
+            return data;
+        }
+
+        // 实时消息和历史使用同一套图表及工具字段，页面刷新后可以直接恢复。
+        Json::Value Analysis(const chat2Data::AIAnalysisResult &result)
+        {
+            Json::Value data;
+            auto &charts = data["charts"] = Json::Value(Json::arrayValue);
+            for (const auto &chart : result.charts())
+            {
+                auto &item = charts.append(Json::Value{});
+                item["type"] = chart.type() == chat2Data::AI_CHART_TYPE_BAR ? "bar" : "pie";
+                item["title"] = chart.title();
+                item["data"] = Json::Value(Json::arrayValue);
+                for (const auto &point : chart.data())
+                {
+                    auto &entry = item["data"].append(Json::Value{});
+                    entry["name"] = point.name();
+                    entry["value"] = point.value();
+                }
+            }
+            return data;
+        }
+
+        Json::Value ToolActivity(const chat2Data::AIToolActivity &tool)
+        {
+            Json::Value data;
+            data["id"] = tool.id();
+            data["toolName"] = tool.tool_name();
+            data["description"] = tool.description();
+            data["status"] = tool.status();
+            data["result"] = tool.result();
+            data["durationMs"] = tool.duration_ms();
+            return data;
+        }
+
+        Json::Value History(const chat2Data::GetSessionHistoryResponse &response)
+        {
+            const auto &history = response.result();
+            Json::Value data;
+            data["fileId"] = history.file_id();
+            data["sessionType"] = SceneName(history.session_type());
+            data["dbConnectionInfo"] = history.db_connection_info();
+            auto &messages = data["messageList"] = Json::Value(Json::arrayValue);
+            for (const auto &message : history.message_list())
+            {
+                auto &item = messages.append(Json::Value{});
+                item["id"] = message.id();
+                item["role"] = message.role();
+                item["content"] = message.content();
+                item["timestamp"] = Json::Int64(message.timestamp());
+                if (message.has_analysis_result())
+                    item["analysisResult"] = Analysis(message.analysis_result());
+                for (const auto &tool : message.tool_activities())
+                    item["toolActivities"].append(ToolActivity(tool));
+            }
+            return data;
+        }
+
+        // brpc 在回调线程交付消息，HTTP 线程按顺序取出并写给浏览器。
+        class AIStream final : public brpc::StreamInputHandler
+        {
+        public:
+            brpc::StreamId id = brpc::INVALID_STREAM_ID;
+            std::shared_ptr<AIStream> callback_owner; // 流关闭回调结束前保持处理对象有效。
+
+            int on_received_messages(brpc::StreamId, butil::IOBuf *const buffers[], std::size_t count) override
+            {
+                std::lock_guard lock(mutex);
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    // 浏览器停止读取时限制积压，超限按中断处理。
+                    if (queued_bytes + buffers[i]->size() > 4 * 1024 * 1024)
+                    {
+                        brpc::StreamClose(id);
+                        return -1;
+                    }
+                    queue.push_back(buffers[i]->to_string());
+                    queued_bytes += queue.back().size();
+                }
+                ready.notify_one();
+                return 0;
+            }
+
+            void on_idle_timeout(brpc::StreamId stream) override { brpc::StreamClose(stream); }
+
+            void on_closed(brpc::StreamId) override
+            {
+                auto owner = std::move(callback_owner);
+                std::lock_guard lock(mutex);
+                closed = true;
+                ready.notify_one();
+            }
+
+            // 每次写出一个事件。模型计算期间用 SSE 注释保活，浏览器断开时停止读取。
+            bool Write(httplib::DataSink &sink)
+            {
+                std::unique_lock lock(mutex);
+                if (!ready.wait_for(lock, std::chrono::seconds(5), [&] { return closed || !queue.empty(); }))
+                {
+                    lock.unlock();
+                    return sink.write(": ping\n\n", 8);
+                }
+                if (queue.empty())
+                {
+                    sink.done();
+                    return true;
+                }
+                auto bytes = std::move(queue.front());
+                queue.pop_front();
+                queued_bytes -= bytes.size();
+                lock.unlock();
+
+                chat2Data::SendMessageFrame frame;
+                if (!frame.ParseFromString(bytes))
+                    return false;
+                // 只有 AI 完成消息落库后发出的完成帧才能结束一次成功的回答。
+                if (frame.has_completed())
+                {
+                    if (!sink.write("data: [DONE]\n\n", 14))
+                        return false;
+                    sink.done();
+                    return true;
+                }
+                Json::Value event;
+                event["errorCode"] = frame.error().error_code();
+                event["errorMsg"] = frame.error().error_msg();
+                if (frame.has_analysis_result())
+                    event["analysisResult"] = Analysis(frame.analysis_result());
+                else if (frame.has_tool_activity())
+                    event["toolActivity"] = ToolActivity(frame.tool_activity());
+                else
+                    event["content"] = frame.content();
+                const auto json = BreezeUtil::JSON::serialize(event, false);
+                if (!json)
+                    return false;
+                const auto data = "data: " + *json + "\n\n";
+                if (!sink.write(data.data(), data.size()))
+                    return false;
+                if (frame.has_error())
+                    sink.done();
+                return true;
+            }
+
+        private:
+            std::mutex mutex;
+            std::condition_variable ready;
+            std::deque<std::string> queue; // 等待转成 SSE 的序列化消息。
+            std::size_t queued_bytes = 0;
+            bool closed = false;
+        };
     }
 
     GatewayServiceImpl::GatewayServiceImpl(std::shared_ptr<SvcChannels> channels)
@@ -868,7 +1126,14 @@ namespace chat2data
 
     void GatewayServiceImpl::AssociateFileWithSession(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::HandleFileChatSessionMapRequest rpc;
+        rpc.set_request_id(Utils::ReadJsonString(body, "requestId"));
+        rpc.set_session_id(Utils::ReadJsonString(body, "sessionId"));
+        rpc.set_file_id(Utils::ReadJsonString(body, "fileId"));
+        rpc.set_chat_session_id(Utils::ReadJsonString(body, "chatSessionId"));
+        ForwardFile(*_channels, response, rpc, !rpc.file_id().empty() && !rpc.chat_session_id().empty(),
+                    &FileService_Stub::HandleFileChatSessionMap);
     }
 
     void GatewayServiceImpl::UploadSQLiteFile(const httplib::Request &request, httplib::Response &response)
@@ -964,31 +1229,102 @@ namespace chat2data
 
     void GatewayServiceImpl::GetModels(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::GetModelsRequest rpc;
+        ForwardAI(*_channels, body, response, rpc, true, &AIService_Stub::GetModels, Models);
     }
 
     void GatewayServiceImpl::CreateChatSession(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::CreateChatSessionRequest rpc;
+        rpc.set_model_config_id(Utils::ReadJsonString(body, "modelConfigId"));
+        rpc.set_title(Utils::ReadJsonString(body, "title"));
+        // 创建时固定场景，后续消息按保存的会话类型处理。
+        const auto type = Utils::ReadJsonString(body, "sessionType");
+        if (type == "excel")
+            rpc.set_session_type(chat2Data::AI_CHAT_SESSION_TYPE_EXCEL);
+        else if (type == "db")
+            rpc.set_session_type(chat2Data::AI_CHAT_SESSION_TYPE_DB);
+        else if (type == "plain")
+            rpc.set_session_type(chat2Data::AI_CHAT_SESSION_TYPE_PLAIN);
+        ForwardAI(*_channels, body, response, rpc, !rpc.model_config_id().empty() && rpc.session_type() != 0,
+                  &AIService_Stub::CreateSession, CreatedSession);
     }
 
     void GatewayServiceImpl::GetChatSessions(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::GetSessionsRequest rpc;
+        ForwardAI(*_channels, body, response, rpc, true, &AIService_Stub::GetSessions, Sessions);
     }
 
     void GatewayServiceImpl::GetChatHistory(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::GetSessionHistoryRequest rpc;
+        rpc.set_chat_session_id(Utils::ReadJsonString(body, "chatSessionId"));
+        ForwardAI(*_channels, body, response, rpc, !rpc.chat_session_id().empty(), &AIService_Stub::GetSessionHistory, History);
     }
 
     void GatewayServiceImpl::DeleteChatSession(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::DeleteSessionRequest rpc;
+        rpc.set_chat_session_id(Utils::ReadJsonString(body, "chatSessionId"));
+        ForwardAI(*_channels, body, response, rpc, !rpc.chat_session_id().empty(), &AIService_Stub::DeleteSession);
     }
 
     void GatewayServiceImpl::SendStreamMessage(const httplib::Request &request, httplib::Response &response)
     {
-        ReplyNotImplemented(request, response);
+        const auto body = Utils::ParseJsonObject(request.body);
+        chat2Data::SendMessageRequest rpc;
+        rpc.set_chat_session_id(Utils::ReadJsonString(body, "chatSessionId"));
+        rpc.set_message(Utils::ReadJsonString(body, "message"));
+        const auto file = Utils::ReadJsonString(body, "fileId");
+        const auto connection = Utils::ReadJsonString(body, "connectionId");
+        const auto table = Utils::ReadJsonString(body, "tableName");
+        const bool valid = !rpc.chat_session_id().empty() && !rpc.message().empty() &&
+                           (file.empty() || (connection.empty() && table.empty()));
+        auto channel = PrepareAI(*_channels, body, response, rpc, valid);
+        if (!channel)
+            return;
+        if (!file.empty())
+            rpc.mutable_excel()->set_file_id(file);
+        else if (!connection.empty() || !table.empty())
+        {
+            rpc.mutable_database()->set_connection_id(connection);
+            rpc.mutable_database()->set_table_name(table);
+        }
+
+        // 先完成普通 RPC 握手，业务失败仍可返回原有 JSON 错误。
+        brpc::Controller controller;
+        controller.set_max_retry(0);
+        controller.set_timeout_ms(10000);
+        auto stream = std::make_shared<AIStream>();
+        brpc::StreamOptions options;
+        options.handler = stream.get();
+        options.idle_timeout_ms = 130000;
+        stream->callback_owner = stream;
+        if (brpc::StreamCreate(&stream->id, controller, &options) != 0)
+        {
+            stream->callback_owner.reset();
+            ReplyError(response, 502, rpc.request_id(), ErrorCode::AI_DEPENDENCY_FAILED);
+            return;
+        }
+        chat2Data::SendMessageResponse result;
+        AIService_Stub(channel.get()).SendMessage(&controller, &rpc, &result, nullptr);
+        if (!CheckAI(response, rpc.request_id(), controller, result))
+        {
+            brpc::StreamClose(stream->id);
+            return;
+        }
+
+        // HTTP 响应结束或用户停止生成时关闭上游流，回调负责释放最后一份引用。
+        response.set_header("Cache-Control", "no-cache");
+        response.set_header("X-Accel-Buffering", "no");
+        response.set_chunked_content_provider("text/event-stream; charset=utf-8",
+            [stream](size_t, httplib::DataSink &sink) { return stream->Write(sink); },
+            [stream](bool) { brpc::StreamClose(stream->id); });
     }
 }

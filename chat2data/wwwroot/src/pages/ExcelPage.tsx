@@ -1,5 +1,5 @@
 // 智能 Excel 助手：聊天 + 文件预览 + 结果分析。
-// 上传和预览独立运行，AI 服务开放后再关联聊天会话。
+// 上传和预览可单独使用，创建会话时关联当前文件。
 import { useQuery } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
 import { sessionTypes } from "../api/ai"
@@ -14,7 +14,7 @@ import { SheetPreview } from "../components/SheetPreview"
 import { UploadPanel } from "../components/UploadPanel"
 import { Button, EmptyState, ErrorState, ListSkeleton } from "../components/ui"
 import { type UploadResult, useUpload } from "../hooks/useUpload"
-import { aiEnabled, excelExt } from "../lib/constants"
+import { excelExt } from "../lib/constants"
 import { navigate, useHashRoute } from "../lib/router"
 import { formatSize } from "../lib/utils"
 import { toast } from "../store/toast"
@@ -63,14 +63,13 @@ export function ExcelPage() {
   const [replacing, setReplacing] = useState(false)
   const [picking, setPicking] = useState(false)
   const upload = useUpload(async ({ fileId: id, preview: data }: UploadResult, _file, signal) => {
-    if (aiEnabled && assistant.sessionId) await files.mapChat(id, assistant.sessionId, signal)
+    const chatId = await bindFile(id, signal)
     if (signal.aborted) return
     setFileId(id)
     setPreview(data)
     setReplacing(false)
     setTab("data")
-    // 将当前文件写入路由，刷新页面后继续预览同一文件。
-    navigate("excel", { file: id })
+    navigate("excel", chatId ? { open: chatId } : { file: id })
   })
   const assistant = useAssistantSession({
     type: sessionTypes.excel,
@@ -96,11 +95,19 @@ export function ExcelPage() {
     setPreview(undefined)
   }, [fileParam])
 
+  // 空会话可以更换文件。已有问答时，另开工作区保留原文件与历史的对应关系。
+  async function bindFile(id: string, signal?: AbortSignal) {
+    if (!chatSessionId || assistant.chat.messages.length) return
+    await files.mapChat(id, chatSessionId, signal)
+    return chatSessionId
+  }
+
   async function createSession() {
     const id = await assistant.createSession()
-    if (!id || !fileId) return
+    if (!id) return
     try {
-      await files.mapChat(fileId, id)
+      if (fileId) await files.mapChat(fileId, id)
+      navigate("excel", { open: id })
     } catch (failure) {
       toast.error(errorMessage(failure))
     }
@@ -108,12 +115,12 @@ export function ExcelPage() {
 
   async function pickExisting(id: string) {
     try {
-      if (aiEnabled && chatSessionId) await files.mapChat(id, chatSessionId)
+      const chatId = await bindFile(id)
       setFileId(id)
       setPreview(undefined)
       setPicking(false)
       setReplacing(false)
-      navigate("excel", { file: id })
+      navigate("excel", chatId ? { open: chatId } : { file: id })
     } catch (failure) {
       toast.error(errorMessage(failure))
     }
@@ -157,7 +164,7 @@ export function ExcelPage() {
             {formatSize(info.fileSize)} · {info.excelData.sheets.length} 个工作表
           </span>
         )}
-        <Button variant="outline" size="sm" onClick={() => setReplacing(true)}>更换文件</Button>
+        <Button variant="outline" size="sm" disabled={assistant.chat.streaming} onClick={() => setReplacing(true)}>更换文件</Button>
       </div>
       <div className="min-h-0 flex-1"><SheetPreview key={fileId} fileId={fileId} initial={info} /></div>
     </div>
@@ -169,9 +176,9 @@ export function ExcelPage() {
         compact={compact}
         assistant={assistant}
         kind="excel"
-        busy={upload.active}
+        busy={upload.active || picking || assistant.creating}
         onCreate={() => void createSession()}
-        onSend={(text) => assistant.send(text, { fileId: fileId || undefined })}
+        onSend={(text) => fileId ? assistant.send(text, { fileId }) : toast.info("请先上传或选择 Excel 文件。")}
         onAttach={() => picker.current?.click()}
       />
       <input
@@ -196,7 +203,7 @@ export function ExcelPage() {
       title="智能 Excel 助手"
       chat={chatArea}
       data={data}
-      analysis={<AnalysisPanel />}
+      analysis={<AnalysisPanel result={assistant.chat.analysisResult} />}
       tab={tab}
       onTabChange={setTab}
     />

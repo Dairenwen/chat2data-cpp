@@ -1,10 +1,10 @@
-// 应用外壳：可折叠侧栏、五项导航、最近会话、用户菜单；移动端侧栏收成抽屉。
+// 应用外壳：可折叠侧栏、工作区导航、最近会话、用户菜单；移动端侧栏收成抽屉。
 import { aiEnabled } from "../lib/constants"
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu"
 import * as Dialog from "@radix-ui/react-dialog"
 import { useQuery } from "@tanstack/react-query"
 import {
-  Database, FileSpreadsheet, FolderOpen, History, LogOut, Menu, Monitor, Moon,
+  Database, FileSpreadsheet, FolderOpen, History, LogOut, Menu, MessageSquare, Monitor, Moon,
   PanelLeftClose, PanelLeftOpen, Plus, Sun, UserRound, X,
 } from "lucide-react"
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react"
@@ -18,6 +18,7 @@ import { Button } from "./ui"
 import { useMediaQuery } from "../hooks/useMediaQuery"
 
 const navItems: { route: Route; label: string; icon: typeof Database }[] = [
+  { route: "plain", label: "普通对话", icon: MessageSquare },
   { route: "excel", label: "智能 Excel 助手", icon: FileSpreadsheet },
   { route: "db", label: "智能 DB 助手", icon: Database },
   { route: "files", label: "我的文件", icon: FolderOpen },
@@ -113,7 +114,7 @@ function RecentSessions({ onPick }: { onPick: () => void }) {
               <button
                 key={item.chatSessionId}
                 title={title}
-                onClick={() => { navigate("history", { open: item.chatSessionId }); onPick() }}
+                onClick={() => { navigate(item.sessionType, { open: item.chatSessionId }); onPick() }}
                 className="block w-full truncate rounded-md px-2 py-1.5 text-left text-sm transition-ui hover:bg-accent"
               >
                 {title}
@@ -214,7 +215,7 @@ export function AppShell({ route, user, onLogout, children }: Props) {
         aria-label={aiEnabled ? "新建会话" : "新建工作区"}
         title={aiEnabled ? "新建会话" : "新建工作区"}
         className="h-10 justify-start gap-0 overflow-hidden border-transparent bg-background/70 px-3 shadow-sm"
-        onClick={() => { navigate(route === "db" ? "db" : "excel", { new: String(Date.now()) }); closeDrawer() }}
+        onClick={() => { navigate(route === "db" || route === "excel" ? route : "plain", { new: String(Date.now()) }); closeDrawer() }}
       >
         <Plus /><span className="sidebar-label ml-2 whitespace-nowrap">{aiEnabled ? "新建会话" : "新建工作区"}</span>
       </Button>
