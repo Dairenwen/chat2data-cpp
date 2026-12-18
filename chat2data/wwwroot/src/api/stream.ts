@@ -7,6 +7,7 @@ const path = "/api/ai/sendStreamMessage"
 
 export type StreamParams = {
   chatSessionId: string
+  modelConfigId?: string
   message: string
   fileId?: string
   connectionId?: string

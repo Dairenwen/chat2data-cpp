@@ -4,15 +4,18 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu"
 import * as Dialog from "@radix-ui/react-dialog"
 import { useQuery } from "@tanstack/react-query"
 import {
-  Database, FileSpreadsheet, FolderOpen, History, LogOut, Menu, MessageSquare, Monitor, Moon,
+  ArrowDown, ArrowUp, Ellipsis, Pin, PinOff, Trash2, Database, FileSpreadsheet, FolderOpen, History, LogOut, Menu, MessageSquare, Monitor, Moon, Palette,
   PanelLeftClose, PanelLeftOpen, Plus, Sun, UserRound, X,
 } from "lucide-react"
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react"
-import { ai } from "../api/ai"
+import { DeleteSessionDialog } from "./DeleteSessionDialog"
+import { toast } from "../store/toast"
+import { ai, type ChatSession } from "../api/ai"
 import { type UserInfo } from "../api/users"
 import { cn, dateGroup, dateGroups } from "../lib/utils"
-import { type Route, navigate } from "../lib/router"
+import { type Route, navigate, useHashRoute } from "../lib/router"
 import { type Theme, useApp } from "../store/app"
+import { Appearance } from "./Appearance"
 import { Brand } from "./Brand"
 import { Button } from "./ui"
 import { useMediaQuery } from "../hooks/useMediaQuery"
@@ -35,16 +38,19 @@ const themeItems: { value: Theme; label: string; icon: typeof Sun }[] = [
 const menuItem = "flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-accent"
 
 export function Avatar({ nickname, className }: { nickname: string; className?: string }) {
+  const initial = nickname.match(/\p{L}/u)?.[0] ?? Array.from(nickname.trim())[0] ?? "U"
   return (
-    <span aria-hidden="true" className={cn("grid size-8 shrink-0 place-items-center rounded-full bg-secondary text-sm", className)}>
-      {Array.from(nickname)[0]?.toUpperCase() || "U"}
-    </span>
+    <svg aria-hidden="true" viewBox="0 0 40 40" className={cn("size-8 shrink-0 rounded-full bg-verdant/12 text-verdant", className)}>
+      <text x="20" y="20" dy=".36em" textAnchor="middle" fill="currentColor" fontSize="18" fontWeight="500">{initial.toUpperCase()}</text>
+    </svg>
   )
 }
 
 function UserMenu({ user, onLogout }: { user: UserInfo; onLogout: () => void }) {
   const { theme, setTheme } = useApp()
+  const [appearance, setAppearance] = useState(false)
   return (
+    <Dialog.Root open={appearance} onOpenChange={setAppearance}>
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
         <button
@@ -64,6 +70,9 @@ function UserMenu({ user, onLogout }: { user: UserInfo; onLogout: () => void }) 
             <UserRound className="size-4" strokeWidth={1.5} />个人中心
           </DropdownMenu.Item>
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
+          <DropdownMenu.Item className={menuItem} onSelect={() => setAppearance(true)}>
+            <Palette className="size-4" strokeWidth={1.5} />外观设置
+          </DropdownMenu.Item>
           <DropdownMenu.RadioGroup aria-label="主题" value={theme} onValueChange={(value) => setTheme(value as Theme)}>
             {themeItems.map(({ value, label, icon: Icon }) => (
               <DropdownMenu.RadioItem key={value} value={value} className={menuItem}>
@@ -79,18 +88,56 @@ function UserMenu({ user, onLogout }: { user: UserInfo; onLogout: () => void }) 
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/40" />
+      <Dialog.Content className="fixed top-1/2 left-1/2 z-[61] max-h-[90dvh] w-[min(680px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-dialog border bg-background p-5 shadow-float sm:p-8">
+        <Dialog.Title className="text-2xl font-medium">外观</Dialog.Title>
+        <Dialog.Description className="mt-1 mb-6 text-sm text-muted-foreground">选择应用中显示的颜色和字体</Dialog.Description>
+        <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="关闭外观设置" className="absolute top-4 right-4"><X /></Button></Dialog.Close>
+        <Appearance />
+      </Dialog.Content>
+    </Dialog.Portal>
+    </Dialog.Root>
   )
 }
 
 // 最近会话：按今天、昨天、近 7 天、更早分组；接口未接通时给出明确提示。
-function RecentSessions({ onPick }: { onPick: () => void }) {
+function RecentSessions({ onPick, userId }: { onPick: () => void; userId: string }) {
   const query = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions, enabled: aiEnabled })
+  const { query: routeQuery } = useHashRoute()
+  const [removing, setRemoving] = useState<ChatSession | null>(null)
+  const storageKey = `chat2data:sidebar:${userId}`
+  type Layout = { pinned: string[]; order: string[] }
+  const [layout, setLayout] = useState<Layout>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null")
+      if (Array.isArray(saved?.pinned) && Array.isArray(saved?.order)) return saved
+    } catch { /* 浏览器存储不可用时使用默认排序。 */ }
+    return { pinned: [], order: [] }
+  })
+  function save(next: Layout) {
+    setLayout(next)
+    try { localStorage.setItem(storageKey, JSON.stringify(next)) }
+    catch { toast.info("排序仅在当前页面有效。") }
+  }
   const groups = useMemo(() => {
-    const sorted = [...(query.data ?? [])].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30)
-    return dateGroups
-      .map((name) => ({ name, items: sorted.filter((item) => dateGroup(item.updatedAt) === name) }))
-      .filter((group) => group.items.length)
-  }, [query.data])
+    const sorted = [...(query.data ?? [])].sort((a, b) => b.updatedAt - a.updatedAt)
+    const pinned = sorted.filter((item) => layout.pinned.includes(item.chatSessionId))
+    const recent = sorted.filter((item) => !layout.pinned.includes(item.chatSessionId)).slice(0, 30)
+    const rank = (item: ChatSession) => layout.order.indexOf(item.chatSessionId)
+    return [{ name: "已置顶", items: pinned }, ...dateGroups.map((name) => ({
+      name, items: recent.filter((item) => dateGroup(item.updatedAt) === name),
+    }))].filter((group) => group.items.length).map((group) => ({
+      ...group, items: group.items.sort((a, b) => rank(a) - rank(b)),
+    }))
+  }, [query.data, layout])
+
+  function move(items: ChatSession[], index: number, offset: number) {
+    const ids = items.map((item) => item.chatSessionId)
+    const [id] = ids.splice(index, 1)
+    ids.splice(index + offset, 0, id)
+    save({ ...layout, order: [...ids, ...layout.order.filter((key) => !ids.includes(key))] })
+  }
 
   if (!aiEnabled) return <p className="px-2 text-xs text-muted-foreground">AI 会话将在服务开放后启用。</p>
   if (query.isPending) return <p className="px-2 text-xs text-muted-foreground" role="status">加载中…</p>
@@ -104,21 +151,48 @@ function RecentSessions({ onPick }: { onPick: () => void }) {
   }
   if (!groups.length) return <p className="px-2 text-xs text-muted-foreground">还没有会话</p>
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
+      <DeleteSessionDialog removing={removing} setRemoving={setRemoving} />
       {groups.map((group) => (
         <div key={group.name}>
           <p className="px-2 pb-1 text-xs text-muted-foreground">{group.name}</p>
-          {group.items.map((item) => {
-            const title = (item.title || item.firstUserMessageContent || "新会话").slice(0, 20)
+          {group.items.map((item, index) => {
+            const id = item.chatSessionId
+            const title = item.title || item.firstUserMessageContent || "新会话"
+            const pinned = layout.pinned.includes(id)
+            const active = routeQuery.get("open") === id
             return (
-              <button
-                key={item.chatSessionId}
-                title={title}
-                onClick={() => { navigate(item.sessionType, { open: item.chatSessionId }); onPick() }}
-                className="block w-full truncate rounded-md px-2 py-1.5 text-left text-sm transition-ui hover:bg-accent"
-              >
-                {title}
-              </button>
+              <div key={id} className={cn("group flex min-w-0 items-center rounded-lg pr-1 transition-ui hover:bg-accent has-[[data-state=open]]:bg-accent", active && "bg-accent")}>
+                <button title={title} aria-current={active ? "page" : undefined}
+                  onClick={() => { navigate(item.sessionType, { open: id }); onPick() }}
+                  className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-sm">
+                  {title}
+                </button>
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger aria-label={`会话操作：${title}`} title="会话操作"
+                    className={cn("grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100", !active && "md:opacity-0")}>
+                    <Ellipsis className="size-4" />
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content align="start" sideOffset={4} collisionPadding={8}
+                      className="z-[60] min-w-40 rounded-xl border bg-popover p-1 shadow-float [&_svg]:size-4">
+                      <DropdownMenu.Item className={menuItem} onSelect={() => save({
+                        ...layout, pinned: pinned ? layout.pinned.filter((key) => key !== id) : [id, ...layout.pinned],
+                      })}>
+                        {pinned ? <PinOff /> : <Pin />}{pinned ? "取消置顶" : "置顶会话"}
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Item className={cn(menuItem, "data-[disabled]:opacity-40")} disabled={index === 0}
+                        onSelect={() => move(group.items, index, -1)}><ArrowUp />上移</DropdownMenu.Item>
+                      <DropdownMenu.Item className={cn(menuItem, "data-[disabled]:opacity-40")} disabled={index === group.items.length - 1}
+                        onSelect={() => move(group.items, index, 1)}><ArrowDown />下移</DropdownMenu.Item>
+                      <DropdownMenu.Separator className="my-1 h-px bg-border" />
+                      <DropdownMenu.Item className={cn(menuItem, "text-destructive")} onSelect={() => setRemoving(item)}>
+                        <Trash2 />删除会话
+                      </DropdownMenu.Item>
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              </div>
             )
           })}
         </div>
@@ -138,7 +212,7 @@ export function AppShell({ route, user, onLogout, children }: Props) {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(defaultSidebarWidth)
   const [dragWidth, setDragWidth] = useState<number | null>(null)
-  const drag = useRef<{ pointerId: number; clientX: number; width: number; narrowest: number } | null>(null)
+  const drag = useRef<{ pointerId: number; clientX: number; width: number; currentWidth: number } | null>(null)
   const sidebarId = useId()
   const desktop = useMediaQuery("(min-width: 768px)")
   const visibleWidth = dragWidth ?? (sidebarCollapsed ? collapsedWidth : sidebarWidth)
@@ -148,22 +222,21 @@ export function AppShell({ route, user, onLogout, children }: Props) {
     if (event.button !== 0 || drag.current || sidebarCollapsed) return
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { pointerId: event.pointerId, clientX: event.clientX, width: sidebarWidth, narrowest: sidebarWidth }
+    drag.current = { pointerId: event.pointerId, clientX: event.clientX, width: sidebarWidth, currentWidth: sidebarWidth }
     setDragWidth(sidebarWidth)
   }
 
   function resizeFromPointer(event: PointerEvent<HTMLDivElement>) {
     const start = drag.current
     if (!start || start.pointerId !== event.pointerId) return
-    // 仅记录更窄的宽度，向右移动指针时保留当前位置。
-    start.narrowest = Math.min(start.narrowest, start.width + event.clientX - start.clientX)
-    if (start.narrowest <= collapseThreshold) {
+    start.currentWidth = Math.min(defaultSidebarWidth, start.width + event.clientX - start.clientX)
+    if (start.currentWidth <= collapseThreshold) {
       // 拖过阈值时吸附到图标栏，重新展开沿用拖动前的宽度。
       toggleSidebar()
       cancelResize()
       event.currentTarget.releasePointerCapture(event.pointerId)
     } else {
-      setDragWidth(start.narrowest)
+      setDragWidth(start.currentWidth)
     }
   }
 
@@ -175,14 +248,17 @@ export function AppShell({ route, user, onLogout, children }: Props) {
   function finishResize(event: PointerEvent<HTMLDivElement>) {
     const start = drag.current
     if (!start || start.pointerId !== event.pointerId) return
-    setSidebarWidth(start.narrowest)
+    setSidebarWidth(start.currentWidth)
     cancelResize()
   }
 
   function resizeFromKeyboard(event: KeyboardEvent<HTMLDivElement>) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
     event.preventDefault()
-    if (event.key === "ArrowRight" || event.key === "End") return
+    if (event.key === "ArrowRight" || event.key === "End") {
+      setSidebarWidth(event.key === "End" ? defaultSidebarWidth : Math.min(defaultSidebarWidth, sidebarWidth + 16))
+      return
+    }
     if (event.key === "Home" || event.key === "Enter" || sidebarWidth - 16 <= collapseThreshold) {
       toggleSidebar()
     } else {
@@ -238,8 +314,8 @@ export function AppShell({ route, user, onLogout, children }: Props) {
         })}
       </nav>
       <div className="sidebar-label min-h-0 flex-1 overflow-y-auto" inert={collapsed}>
-        <p className="px-3 pb-3 pt-1 text-xs text-muted-foreground">最近会话</p>
-        <RecentSessions onPick={closeDrawer} />
+        <p className="px-2 pb-3 pt-1 text-xs text-muted-foreground">最近会话</p>
+        <RecentSessions key={user.userId} userId={user.userId} onPick={closeDrawer} />
       </div>
       <UserMenu user={user} onLogout={onLogout} />
     </div>
@@ -263,7 +339,7 @@ export function AppShell({ route, user, onLogout, children }: Props) {
           aria-valuemin={collapsedWidth}
           aria-valuemax={defaultSidebarWidth}
           aria-valuenow={Math.round(visibleWidth)}
-          aria-description="向左缩窄侧栏，收起后使用顶部按钮展开"
+          aria-description="左右拖动调整侧栏，向左收起后使用顶部按钮展开"
           hidden={sidebarCollapsed}
           tabIndex={0}
           onPointerDown={startResize}

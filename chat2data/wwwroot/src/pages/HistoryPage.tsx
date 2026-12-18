@@ -1,35 +1,22 @@
 // 历史会话：按今天、昨天、近 7 天、更早分组，带搜索；悬停显示删除，删除需二次确认。
 import { aiEnabled } from "../lib/constants"
-import * as Dialog from "@radix-ui/react-dialog"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { DeleteSessionDialog } from "../components/DeleteSessionDialog"
+import { useQuery } from "@tanstack/react-query"
 import { Search, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { ai } from "../api/ai"
 import type { ChatSession } from "../api/ai"
-import { errorMessage } from "../api/client"
 import { PageLayout } from "../components/PageLayout"
 import { Badge, Button, EmptyState, ErrorState, Input, ListSkeleton } from "../components/ui"
 import { navigate } from "../lib/router"
 import { dateGroup, dateGroups, formatDateTime } from "../lib/utils"
-import { toast } from "../store/toast"
 
 const typeLabel: Record<string, string> = { excel: "Excel", db: "DB", plain: "普通对话" }
 
 export function HistoryPage() {
-  const queryClient = useQueryClient()
   const [search, setSearch] = useState("")
   const [removing, setRemoving] = useState<ChatSession | null>(null)
   const list = useQuery({ queryKey: ["chatSessions"], queryFn: ai.sessions, enabled: aiEnabled })
-
-  const remove = useMutation({
-    mutationFn: (chatSessionId: string) => ai.deleteSession(chatSessionId),
-    onSuccess: () => {
-      toast.success("会话已删除。")
-      setRemoving(null)
-      void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
-    },
-    onError: (failure) => toast.error(errorMessage(failure)),
-  })
 
   const groups = useMemo(() => {
     const keyword = search.trim().toLowerCase()
@@ -95,21 +82,7 @@ export function HistoryPage() {
           </section>
         ))}
 
-      <Dialog.Root open={!!removing} onOpenChange={(value) => { if (!value && !remove.isPending) setRemoving(null) }}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-foreground/30" />
-          <Dialog.Content className="fixed top-1/2 left-1/2 z-50 grid w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-dialog border bg-popover p-6 shadow-float">
-            <Dialog.Title className="text-lg">删除会话</Dialog.Title>
-            <Dialog.Description className="text-sm text-muted-foreground">确定删除这个会话吗？删除后无法恢复。</Dialog.Description>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" disabled={remove.isPending} onClick={() => setRemoving(null)}>取消</Button>
-              <Button variant="destructive" disabled={remove.isPending} onClick={() => removing && remove.mutate(removing.chatSessionId)}>
-                {remove.isPending ? "删除中…" : "确认删除"}
-              </Button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <DeleteSessionDialog removing={removing} setRemoving={setRemoving} />
     </PageLayout>
   )
 }

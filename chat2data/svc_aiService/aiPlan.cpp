@@ -69,6 +69,44 @@ namespace chat2data
                 RejectPlan();
         }
 
+        // SQL 和确认预览共用表达式树。列由授权表结构校验，常量由调用方绑定或展示。
+        template <typename Column, typename Literal>
+        std::string Expression(const Json::Value &node, const Column &column, const Literal &literal, unsigned depth = 0)
+        {
+            if (depth > 12 || node.isArray())
+                RejectPlan();
+            if (!node.isObject())
+                return literal(node);
+            if (node.isMember("column"))
+            {
+                if (node.size() != 1)
+                    RejectPlan();
+                return column(Utils::ReadJsonString(node, "column"));
+            }
+            const auto op = Utils::ToAsciiLower(Utils::ReadJsonString(node, "op"));
+            const auto &args = List(node, "args");
+            if (node.size() != 2 || args.empty() || args.size() > 32)
+                RejectPlan();
+            const auto operand = [&](const auto &child)
+            {
+                return Expression(child, column, literal, depth + 1);
+            };
+            if (SQLValidator::oneOf(op, {"+", "-", "*", "/", "%"}))
+            {
+                if (args.size() != 2 || ((op == "/" || op == "%") && args[1].isNumeric() && args[1].asDouble() == 0))
+                    RejectPlan();
+                return "(" + Join(args, " " + op + " ", operand) + ")";
+            }
+            const auto count = args.size();
+            const bool valid = (SQLValidator::oneOf(op, {"abs", "lower", "upper", "length", "trim"}) && count == 1) ||
+                               (op == "round" && count <= 2) ||
+                               (op == "substr" && (count == 2 || count == 3)) ||
+                               (op == "coalesce" && count >= 2) || op == "concat";
+            if (!valid)
+                RejectPlan();
+            return op + "(" + Join(args, ", ", operand) + ")";
+        }
+
         // 来自数据库的空值单独表示，避免把空字符串或零解释成缺失数据。
         Json::Value RowValue(const DatabaseRow &row, int index)
         {
@@ -76,6 +114,14 @@ namespace chat2data
                 return {};
             return row.cells(index);
         }
+    }
+
+    std::string DescribeExpression(const Json::Value &expression)
+    {
+        Json::StreamWriterBuilder writer;
+        writer["indentation"] = "";
+        writer["emitUTF8"] = true;
+        return Expression(expression, Quote, [&](const auto &value) { return Json::writeString(writer, value); });
     }
 
     AIPlan BuildAIPlan(const Json::Value &plan, const chat2Data::DatabaseTableSchema &schema, const std::string &table)
@@ -91,6 +137,16 @@ namespace chat2data
                 RejectPlan();
             return Quote(name);
         };
+        const auto expression = [&](const Json::Value &node)
+        {
+            if (!node.isObject())
+                RejectPlan();
+            return Expression(node, column, [&](const auto &value)
+            {
+                Param(result.statement, value);
+                return std::string("?");
+            });
+        };
         const auto &filters = List(plan, "filters");
         const auto where = [&]
         {
@@ -99,6 +155,18 @@ namespace chat2data
                                          {
                                             const auto name = column(Utils::ReadJsonString(filter, "column"));
                                             const auto op = Utils::ToAsciiLower(Utils::ReadJsonString(filter, "operator"));
+                                            if (op == "in" || op == "between")
+                                            {
+                                                const auto &items = List(filter, "value");
+                                                if (items.empty() || (op == "between" && items.size() != 2))
+                                                    RejectPlan();
+                                                const auto params = Join(items, op == "in" ? ", " : " AND ", [&](const auto &v)
+                                                {
+                                                    Param(result.statement, v);
+                                                    return std::string("?");
+                                                });
+                                                return name + (op == "in" ? " IN (" + params + ")" : " BETWEEN " + params);
+                                            }
                                             if (!filter.isMember("value") || !SQLValidator::oneOf(op, {"=", "!=", "<>", "<", "<=", ">", ">=", "like"}))
                                                 RejectPlan();
                                             const auto &value = filter["value"];
@@ -127,20 +195,23 @@ namespace chat2data
                                             const auto name = Utils::ReadJsonString(field, "column");
                                             const auto aggregate = Utils::ToAsciiLower(Utils::ReadJsonString(field, "aggregate"));
                                             const auto alias = Utils::ReadJsonString(field, "alias");
+                                            if (field.isMember("expression") && (!name.empty() || alias.empty()))
+                                                RejectPlan();
                                             // 单独的星号表示所有可见列，数据库服务会按当前表展开。
                                             if (fields.size() == 1 && name == "*" && aggregate.empty() && alias.empty())
                                                 return name;
                                             if (!aggregate.empty() && !SQLValidator::oneOf(aggregate, {"count", "sum", "avg", "min", "max"}))
                                                 RejectPlan();
-                                            auto expression = name == "*" && aggregate == "count" ? "*" : column(name);
+                                            auto projection = field.isMember("expression") ? expression(field["expression"]) :
+                                                name == "*" && aggregate == "count" ? "*" : column(name);
                                             if (!aggregate.empty())
-                                                expression = aggregate + "(" + expression + ")";
+                                                projection = aggregate + "(" + projection + ")";
                                             if (!alias.empty())
                                             {
                                                 aliases.push_back(alias);
-                                                expression += " AS " + Quote(alias);
+                                                projection += " AS " + Quote(alias);
                                             }
-                                            return expression; });
+                                            return projection; });
             sql = "SELECT " + (projection.empty() ? "*" : projection) + " FROM " + Quote(table);
             sql += where();
             // GROUP BY 只使用原表中的真实字段，与排序可用的别名区分。
@@ -175,6 +246,12 @@ namespace chat2data
             const auto fields = Join(values, ", ", [&](const auto &item)
                                      {
                                         const auto name = column(Utils::ReadJsonString(item, "column"));
+                                        if (item.isMember("expression"))
+                                        {
+                                            if (insert || item.isMember("value"))
+                                                RejectPlan();
+                                            return name + "=" + expression(item["expression"]);
+                                        }
                                         if (!item.isMember("value"))
                                             RejectPlan();
                                         Param(result.statement, item["value"]);

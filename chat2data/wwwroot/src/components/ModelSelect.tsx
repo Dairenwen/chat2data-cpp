@@ -1,6 +1,5 @@
-// 模型选择器：会话创建前可选，创建后锁定并仅展示所用模型。
 import * as Select from "@radix-ui/react-select"
-import { Check, ChevronDown, Lock } from "lucide-react"
+import { Check, ChevronDown } from "lucide-react"
 import { errorMessage } from "../api/client"
 import type { ModelItem } from "../api/ai"
 
@@ -10,18 +9,10 @@ type Props = {
   error: unknown
   value: string
   onChange: (modelConfigId: string) => void
-  // 会话已创建：锁定，展示会话所用的模型名称。
-  lockedName?: string
+  disabled?: boolean
 }
 
-export function ModelSelect({ models, loading, error, value, onChange, lockedName }: Props) {
-  if (lockedName) {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" title="会话创建后模型已锁定">
-        <Lock className="size-3.5" strokeWidth={1.5} aria-hidden="true" />{lockedName}
-      </span>
-    )
-  }
+export function ModelSelect({ models, loading, error, value, onChange, disabled }: Props) {
   if (loading) return <span className="text-xs text-muted-foreground" role="status">模型加载中…</span>
   if (error || !models?.length) {
     return (
@@ -31,13 +22,13 @@ export function ModelSelect({ models, loading, error, value, onChange, lockedNam
     )
   }
   return (
-    <Select.Root value={value} onValueChange={onChange}>
+    <Select.Root disabled={disabled} value={value} onValueChange={onChange}>
       <Select.Trigger
         aria-label="选择模型"
-        className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full px-2 text-xs transition-ui hover:bg-accent"
+        className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full px-2 text-sm leading-none transition-ui [&>span:first-child]:truncate hover:bg-accent"
       >
         <Select.Value placeholder="选择模型" />
-        <Select.Icon><ChevronDown className="size-3.5" aria-hidden="true" /></Select.Icon>
+        <Select.Icon className="inline-flex size-4 shrink-0 items-center justify-center"><ChevronDown className="block size-4" aria-hidden="true" /></Select.Icon>
       </Select.Trigger>
       <Select.Portal>
         <Select.Content position="popper" side="top" sideOffset={4} className="z-50 min-w-48 rounded-xl border bg-popover p-1.5 shadow-float">

@@ -153,6 +153,11 @@ try {
   const sidebarStart = await sidebar.boundingBox()
   await dragLeft(sidebarDivider, sidebarStart.width + 60)
   assert.equal((await sidebar.boundingBox()).width, sidebarStart.width)
+  await dragLeft(sidebarDivider, 185)
+  const narrowed = (await sidebar.boundingBox()).width
+  assert.ok(narrowed < sidebarStart.width)
+  await dragLeft(sidebarDivider, 260)
+  assert.equal((await sidebar.boundingBox()).width, sidebarStart.width)
   await dragLeft(sidebarDivider, 100)
   await page.getByRole('button', { name: '展开侧栏' }).click()
   await page.waitForFunction(() => document.querySelector('.app-sidebar').getBoundingClientRect().width === 240)
@@ -191,12 +196,20 @@ try {
   await page.waitForFunction(() => document.querySelector('.app-sidebar').getBoundingClientRect().width === 0)
   await page.getByText('展开对话', { exact: true }).waitFor()
 
+  for (const name of ['展开对话', '收起对话']) {
+    const toggle = page.getByRole('button', { name, exact: true })
+    const bounds = await toggle.boundingBox()
+    const pane = await page.locator('.workbench-chat').boundingBox()
+    assert.ok(Math.abs(bounds.x + bounds.width / 2 - pane.x - pane.width / 2) < 1)
+    await toggle.click()
+  }
   const tableRegion = page.getByRole('region', { name: '工作表数据' })
   const tableRows = tableRegion.locator('tbody tr')
   const scrollBar = page.getByRole('slider', { name: '横向滚动表格' })
   assert.equal(await tableRows.count(), 50)
   assert.equal(await tableRows.first().locator('td').last().evaluate(el => getComputedStyle(el).textAlign), 'left')
   const sliderBox = await scrollBar.boundingBox()
+  assert.equal(sliderBox.height, 8)
   await tableRegion.evaluate(el => { el.scrollTop = el.scrollHeight })
   assert.deepEqual(await scrollBar.boundingBox(), sliderBox)
   const gripY = sliderBox.y + sliderBox.height / 2
@@ -303,7 +316,7 @@ try {
   await page.getByRole('button', { name: '切换连接', exact: true }).click()
   await page.getByRole('tab', { name: 'SQLite', exact: true }).click()
   const savedSqlite = page.getByRole('combobox', { name: 'SQLite 文件', exact: true })
-  await savedSqlite.waitFor()
+  await savedSqlite.locator('option[value="sqlite-1"]').waitFor({ state: 'attached' })
   assert.deepEqual(await savedSqlite.locator('option').evaluateAll(options => options.map(option => option.value)), ['', 'sqlite-1'])
   assert.equal(await page.getByRole('button', { name: '连接', exact: true }).isEnabled(), false)
   await savedSqlite.selectOption('sqlite-1')

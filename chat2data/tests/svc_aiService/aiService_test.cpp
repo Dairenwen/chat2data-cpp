@@ -121,7 +121,7 @@ namespace
             transaction.commit();
         }
 
-        void Start(bool use_ollama = false)
+        void Start(bool use_ollama = false, bool multiple_models = false)
         {
             AIDependencies deps;
             deps.release_excel = [this](const auto &request)
@@ -262,8 +262,15 @@ namespace
                 run = {};
             }
             model_id = model.configId;
+            std::vector<modelBridge::ModelConfig> models{model};
+            if (multiple_models)
+            {
+                model.configId = "alternative";
+                model.model.modelName = "second-model";
+                models.push_back(model);
+            }
             business = std::make_unique<AIBusiness>(AIData(database, redis, prefix), storage,
-                std::vector<modelBridge::ModelConfig>{model}, std::move(deps), std::move(run));
+                std::move(models), std::move(deps), std::move(run));
             business->Recover();
             service = std::make_unique<AIServiceImpl>(*business, std::chrono::seconds(10));
         }
@@ -379,6 +386,25 @@ namespace
         ErrorCode schema_error = ErrorCode::SUCCESS;
         ErrorCode mail_error = ErrorCode::SUCCESS;
     };
+
+    // 同一会话切换模型后，旧回答保留原模型，后续未指定模型的请求沿用新模型。
+    TEST_F(AIServiceTest, SwitchModelWithinSession)
+    {
+        Start(false, true);
+        const auto id = Create(AI_CHAT_SESSION_TYPE_PLAIN);
+        Send(Question(id, "第一轮"));
+        auto next = Question(id, "第二轮");
+        next.set_model_config_id("alternative");
+        Send(next);
+        Send(Question(id, "第三轮"));
+
+        const auto history = History(id);
+        ASSERT_EQ(6, history.result().message_list_size());
+        EXPECT_EQ("alternative", history.result().model_config_id());
+        EXPECT_EQ("test-model", history.result().message_list(1).model_name());
+        EXPECT_EQ("second-model", history.result().message_list(3).model_name());
+        EXPECT_EQ("second-model", history.result().message_list(5).model_name());
+    }
 
     // 用真实本地 RPC 流核对先保存消息，再返回可用于恢复历史的消息 ID。
     TEST_F(AIServiceTest, ModelsPlainStreamAndSavedHistory)
@@ -593,6 +619,41 @@ namespace
         ASSERT_EQ(2, calls.front().params_size());
         EXPECT_EQ(18, calls.front().params(0).int_value());
         EXPECT_EQ("配件", calls.front().params(1).string_value());
+    }
+
+    // 逐行计算保留参数顺序，确认前只展示计划。
+    TEST_F(AIServiceTest, FormulaUpdateAndConversation)
+    {
+        Start();
+        const auto id = Create(AI_CHAT_SESSION_TYPE_DB);
+        plan = R"({"answer":"可以先预览计算结果。"})";
+        EXPECT_EQ("可以先预览计算结果。", Text(Send(Question(id, "应该怎么调整？", true))));
+        plan = R"({"operation":"update","values":[{"column":"qty","expression":{"op":"+","args":[{"op":"*","args":[{"column":"qty"},2]},10]}}],"filters":[{"column":"qty","operator":"!=","value":null}]})";
+        const auto preview = Text(Send(Question(id, "将非空数量翻倍再加十", true)));
+        ASSERT_TRUE(calls.empty());
+        EXPECT_NE(std::string::npos, preview.find("((`qty` * 2) + 10)"));
+        Send(Question(id, ConfirmationFromPreview(preview), true));
+        ASSERT_EQ(1U, calls.size());
+        EXPECT_NE(std::string::npos, calls[0].sql().find("SET `qty`=((`qty` * ?) + ?) WHERE `qty` IS NOT NULL"));
+        ASSERT_EQ(2, calls[0].params_size());
+        EXPECT_EQ(2, calls[0].params(0).int_value());
+        EXPECT_EQ(10, calls[0].params(1).int_value());
+    }
+
+    TEST(AIExpressionTest, ProjectionAndInvalidOperands)
+    {
+        DatabaseTableSchema schema;
+        schema.add_column_info()->set_name("unit_price");
+        auto plan = Utils::ParseJsonObject(R"({"operation":"select","select":[{"expression":{"op":"round","args":[{"column":"unit_price"},2]},"alias":"price"}],"filters":[{"column":"unit_price","operator":"between","value":[10,100]}]})");
+        const auto result = BuildAIPlan(plan, schema, "products");
+        EXPECT_EQ("SELECT round(`unit_price`, ?) AS `price` FROM `products` WHERE `unit_price` BETWEEN ? AND ?", result.statement.sql());
+        EXPECT_EQ(3, result.statement.params_size());
+        auto &expr = plan["select"][0]["expression"];
+        expr["op"] = "unknown";
+        EXPECT_THROW(BuildAIPlan(plan, schema, "products"), Chat2DataException);
+        expr["op"] = "+";
+        expr["args"][0]["column"] = "hidden";
+        EXPECT_THROW(BuildAIPlan(plan, schema, "products"), Chat2DataException);
     }
 
     // 新增、更新、删除都先返回计划。数据库接收一次已确认的参数化语句。

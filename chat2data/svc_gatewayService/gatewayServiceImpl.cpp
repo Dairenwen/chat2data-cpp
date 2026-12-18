@@ -704,12 +704,14 @@ namespace chat2data
             Json::Value data;
             data["fileId"] = history.file_id();
             data["sessionType"] = SceneName(history.session_type());
+            data["modelConfigId"] = history.model_config_id();
             data["dbConnectionInfo"] = history.db_connection_info();
             auto &messages = data["messageList"] = Json::Value(Json::arrayValue);
             for (const auto &message : history.message_list())
             {
                 auto &item = messages.append(Json::Value{});
                 item["id"] = message.id();
+                item["modelName"] = message.model_name();
                 item["role"] = message.role();
                 item["content"] = message.content();
                 item["timestamp"] = Json::Int64(message.timestamp());
@@ -1280,6 +1282,7 @@ namespace chat2data
         const auto body = Utils::ParseJsonObject(request.body);
         chat2Data::SendMessageRequest rpc;
         rpc.set_chat_session_id(Utils::ReadJsonString(body, "chatSessionId"));
+        rpc.set_model_config_id(Utils::ReadJsonString(body, "modelConfigId"));
         rpc.set_message(Utils::ReadJsonString(body, "message"));
         const auto file = Utils::ReadJsonString(body, "fileId");
         const auto connection = Utils::ReadJsonString(body, "connectionId");

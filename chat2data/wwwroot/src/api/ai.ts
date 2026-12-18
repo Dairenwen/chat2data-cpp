@@ -28,8 +28,9 @@ export type ToolActivity = {
 }
 
 export type AnalysisResult = { charts: unknown[] }
-export type HistoryMessage = { analysisResult?: AnalysisResult; id: string; role: string; content: string; timestamp: number; toolActivities?: ToolActivity[] }
+export type HistoryMessage = { modelName?: string; analysisResult?: AnalysisResult; id: string; role: string; content: string; timestamp: number; toolActivities?: ToolActivity[] }
 export type ChatHistory = {
+  modelConfigId?: string
   messageList: HistoryMessage[]
   fileId?: string
   sessionType?: string
@@ -47,6 +48,6 @@ export const ai = {
     const data = await request<{ chatSessionLists: ChatSession[] }>("/api/ai/chatSessionLists")
     return data?.chatSessionLists ?? []
   },
-  history: (chatSessionId: string) => request<ChatHistory>("/api/ai/history", { body: { chatSessionId } }),
+  history: (chatSessionId: string, signal?: AbortSignal) => request<ChatHistory>("/api/ai/history", { signal, body: { chatSessionId } }),
   deleteSession: (chatSessionId: string) => request("/api/ai/delete", { body: { chatSessionId } }),
 }

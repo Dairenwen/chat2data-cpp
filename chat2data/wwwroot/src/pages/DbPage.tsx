@@ -80,7 +80,12 @@ export function DbPage() {
   useEffect(() => {
     if (wasStreaming.current && !chat.streaming && connectionId) {
       void status.refetch()
-      void data.refetch()
+      const last = chat.messages.at(-1)
+      if (!last?.incomplete && last?.role === "assistant" && /^工作副本已处理，影响 \d+ 行。$/.test(last.content)) {
+        setView("backup")
+        setTab("data")
+        void queryClient.invalidateQueries({ queryKey: ["dbTable", connectionId, current, false] })
+      } else if (current) void data.refetch()
     }
     wasStreaming.current = chat.streaming
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -204,7 +209,7 @@ export function DbPage() {
       return <AssistantWorkbench title="智能 DB 助手" data={form} dataLabel="连接数据库"
         chat={(compact) => <AssistantChat assistant={assistant} compact={compact} kind="db" busy
           onCreate={() => void assistant.createSession()} onSend={(text) => assistant.send(text)} />}
-        analysis={<AnalysisPanel result={chat.analysisResult} />} tab={tab} onTabChange={setTab} />
+        chartEvent={assistant.chat.chartEvent} analysis={<AnalysisPanel rounds={chat.rounds} />} tab={tab} onTabChange={setTab} />
     }
     return form
   }
@@ -290,7 +295,7 @@ export function DbPage() {
       data={preview}
       dataLabel="表预览"
       dataToolbar={toolbar}
-      analysis={<AnalysisPanel result={assistant.chat.analysisResult} />}
+      chartEvent={assistant.chat.chartEvent} analysis={<AnalysisPanel rounds={assistant.chat.rounds} />}
       tab={tab}
       onTabChange={setTab}
     />

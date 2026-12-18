@@ -22,6 +22,8 @@ namespace chat2data
      * @param table 已核对的数据库实际表名。
      */
     AIPlan BuildAIPlan(const Json::Value &plan, const chat2Data::DatabaseTableSchema &schema, const std::string &table);
+    // 用与执行相同的运算顺序展示待确认的公式。
+    std::string DescribeExpression(const Json::Value &expression);
     // 样本和查询结果共用同一种列、行结构，按原顺序整理并保留 SQL 空值。
     Json::Value AIQueryRows(const google::protobuf::RepeatedPtrField<std::string> &columns, const google::protobuf::RepeatedPtrField<chat2Data::DatabaseRow> &rows);
     // 用实际结果生成柱状图或饼图，缺少合适数据时返回空图表列表。

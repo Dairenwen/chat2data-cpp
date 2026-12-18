@@ -25,6 +25,30 @@
       }
     },
     {
+      "configId": "deepseek-flash",
+      "baseUrl": "https://api.deepseek.com",
+      "apiKey": "YOUR_DEEPSEEK_API_KEY",
+      "timeoutSeconds": 90,
+      "model": {
+        "protocol": "openai",
+        "modelName": "deepseek-flash",
+        "displayName": "DeepSeek Flash",
+        "description": "DeepSeek API · OpenAI 兼容接口"
+      }
+    },
+    {
+      "configId": "packycode-gpt",
+      "baseUrl": "https://cf.api.fan/v1",
+      "apiKey": "YOUR_PACKYCODE_API_KEY",
+      "timeoutSeconds": 120,
+      "model": {
+        "protocol": "openai",
+        "modelName": "gpt-5.5",
+        "displayName": "GPT-5.5 (PackyCode)",
+        "description": "PackyCode · 需启用 GPT 的 OpenAI / Responses API 路由"
+      }
+    },
+    {
       "configId": "gemini-cloud",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
       "apiKey": "YOUR_GEMINI_API_KEY",

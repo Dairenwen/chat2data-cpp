@@ -8,16 +8,21 @@ export function cn(...inputs: ClassValue[]) {
 // HTTP 开发地址通过选区复制，HTTPS 优先使用浏览器剪贴板 API。
 export async function copyText(text: string) {
   if (navigator.clipboard) {
-    await navigator.clipboard.writeText(text)
-    return
+    try {
+      await navigator.clipboard.writeText(text)
+      return
+    } catch { /* 剪贴板权限被拒绝时继续使用选区复制 */ }
   }
   const previous = document.activeElement as HTMLElement | null
   const input = document.createElement("textarea")
   input.value = text
   input.style.position = "fixed"
   input.style.opacity = "0"
-  document.body.append(input)
+  // Radix 弹窗和菜单会把焦点限制在内部。
+  const container = previous?.closest('[role="menu"], [role="dialog"]') ?? document.body
+  container.append(input)
   try {
+    input.focus({ preventScroll: true })
     input.select()
     if (!document.execCommand("copy")) throw new Error("复制失败")
   } finally {

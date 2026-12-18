@@ -1,11 +1,13 @@
 // 聊天状态：由自有 SSE 协议驱动，不使用 Vercel AI SDK 的 useChat。
 import { useCallback, useEffect, useRef, useState } from "react"
+import { collectCharts, type AnalysisRound } from "../lib/analysis"
 import type { AnalysisResult, ToolActivity } from "../api/ai"
 import type { ApiError } from "../api/client"
 import { type StreamParams, sendStreamMessage } from "../api/stream"
 
 export type ChatMessage = {
   id: string
+  timestamp?: number
   role: "user" | "assistant"
   content: string
   // 仅助手消息：所用模型名称。
@@ -22,8 +24,10 @@ type Context = Omit<StreamParams, "message">
 let counter = 0
 const nextId = () => `m${Date.now()}-${counter++}`
 
-export function useChat() {
+export function useChat(collectAnalysis: boolean) {
+  const [rounds, setRounds] = useState<AnalysisRound[]>([])
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [chartEvent, setChartEvent] = useState(0)
   const [streaming, setStreaming] = useState(false)
   const abortRef = useRef<(() => void) | null>(null)
   const lastRef = useRef<{ text: string; context: Context; modelName?: string } | null>(null)
@@ -36,9 +40,29 @@ export function useChat() {
   const run = useCallback((text: string, context: Context, modelName?: string) => {
     lastRef.current = { text, context, modelName }
     setStreaming(true)
+    const id = nextId()
+    const backend: unknown[] = []
+    let content = ""
+    let opened = false
+    function publish(answer: string) {
+      if (!collectAnalysis) return
+      const cards = collectCharts(answer, backend)
+      if (!cards.length) return
+      setRounds(previous => [{ id, question: text, cards }, ...previous.filter(item => item.id !== id)])
+      if (!opened) setChartEvent(n => n + 1)
+      opened = true
+    }
     abortRef.current = sendStreamMessage({ ...context, message: text }, {
-      onAnalysis: (analysisResult) => patchLast((message) => ({ ...message, analysisResult })),
-      onDelta: (delta) => patchLast((message) => ({ ...message, content: message.content + delta })),
+      onAnalysis: (analysisResult) => {
+        if (Array.isArray(analysisResult.charts) && analysisResult.charts.length) {
+          backend.push(...analysisResult.charts)
+          publish("")
+        }
+      },
+      onDelta: (delta) => {
+        content += delta
+        patchLast(message => ({ ...message, content: message.content + delta }))
+      },
       onToolActivity: (activity) => patchLast((message) => {
         // 同一工具 ID 的结束帧更新现有卡片，保留调用顺序。
         const tools = message.toolActivities ?? []
@@ -48,6 +72,7 @@ export function useChat() {
         return { ...message, toolActivities }
       }),
       onDone: () => {
+        publish(content)
         abortRef.current = null
         setStreaming(false)
       },
@@ -57,24 +82,24 @@ export function useChat() {
         patchLast((message) => ({ ...message, incomplete: true, error }))
       },
     })
-  }, [patchLast])
+  }, [patchLast, collectAnalysis])
 
   const send = useCallback((text: string, context: Context, modelName?: string) => {
     if (abortRef.current) return
     setMessages((list) => [
       ...list,
-      { id: nextId(), role: "user", content: text },
+      { id: nextId(), role: "user", content: text, timestamp: Date.now() },
       { id: nextId(), role: "assistant", content: "", modelName },
     ])
     run(text, context, modelName)
   }, [run])
 
   // 手动重试：丢弃未完成的助手消息，重新提交同一问题。
-  const retry = useCallback(() => {
+  const retry = useCallback((modelConfigId: string, modelName?: string) => {
     const last = lastRef.current
     if (!last || streaming) return
-    setMessages((list) => [...list.slice(0, -1), { id: nextId(), role: "assistant", content: "", modelName: last.modelName }])
-    run(last.text, last.context, last.modelName)
+    setMessages((list) => [...list.slice(0, -1), { id: nextId(), role: "assistant", content: "", modelName }])
+    run(last.text, { ...last.context, modelConfigId }, modelName)
   }, [run, streaming])
 
   // 仅停止接收；后端不一定随之停止生成。
@@ -92,9 +117,14 @@ export function useChat() {
     lastRef.current = null
     setStreaming(false)
     setMessages(next)
-  }, [])
+    const restored: AnalysisRound[] = []
+    if (collectAnalysis) next.forEach((message, i) => {
+      if (message.role !== "assistant" || message.incomplete) return
+      const cards = collectCharts(message.content, message.analysisResult?.charts)
+      if (cards.length) restored.push({ id: message.id || String(i), question: next[i - 1]?.content ?? "", cards })
+    })
+    setRounds(restored.reverse())
+  }, [collectAnalysis])
 
-  // 文字追问仍可查看上一轮图表，恢复历史时也使用同一条规则。
-  const analysisResult = [...messages].reverse().find((item) => item.analysisResult)?.analysisResult
-  return { messages, analysisResult, streaming, send, retry, stop, reset }
+  return { messages, rounds, chartEvent, streaming, send, retry, stop, reset }
 }

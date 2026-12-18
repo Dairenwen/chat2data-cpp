@@ -124,6 +124,7 @@ message AIToolActivity {
 
 // 历史接口返回用户消息、助手回复及随回复保存的可见工具记录。
 message AIHistoryMessage {
+  string model_name = 7;
   string id = 1;
   string role = 2; // user 或 assistant。
   string content = 3;
@@ -140,6 +141,7 @@ message GetSessionHistoryRequest {
 }
 
 message GetSessionHistoryResult {
+  string model_config_id = 5;
   repeated AIHistoryMessage message_list = 1;
   string file_id = 2; // Excel 关联的业务文件 ID，可为空。
   AIChatSessionType session_type = 3;
@@ -209,6 +211,7 @@ message SendMessageRequest {
   string chat_session_id = 4;
   string message = 5; // 用户原文，包含通过对话提出的邮件发送要求。
   AIMessageAction action = 6;
+  string model_config_id = 9; // 留空沿用会话模型，成功保存本轮后更新会话模型。
   oneof context {
     AIExcelChatContext excel = 7;
     AIDatabaseChatContext database = 8;

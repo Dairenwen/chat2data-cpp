@@ -43,7 +43,7 @@ async function create() {
   const id = (await response.json()).result.chatSessionId
   sessions.add(id)
   await page.waitForURL(url => url.hash.includes('open=' + id))
-  await main.locator('textarea:enabled').waitFor()
+  await main.locator('[role="textbox"][contenteditable="true"]').waitFor()
   return id
 }
 async function ask(message) {

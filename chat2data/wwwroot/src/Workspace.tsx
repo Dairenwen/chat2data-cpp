@@ -8,11 +8,11 @@ import { HistoryPage } from "./pages/HistoryPage"
 import { ProfilePage } from "./pages/ProfilePage"
 import type { Route } from "./lib/router"
 
-// 普通对话复用模型选择和消息列表，发送时只带会话 ID 和正文。
+// 普通对话复用模型选择和消息列表，发送时携带会话 ID、模型配置 ID 和正文。
 function PlainChat() {
   const assistant = useAssistantSession({ type: "plain" })
   return (
-    <div className="mx-auto flex h-full min-h-0 max-w-4xl flex-col">
+    <div className="flex h-full min-h-0 w-full flex-col">
       <AssistantChat assistant={assistant} kind="plain"
         onCreate={() => void assistant.createSession()} onSend={(text) => assistant.send(text)} />
     </div>

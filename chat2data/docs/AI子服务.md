@@ -138,7 +138,7 @@ sequenceDiagram
 
 - **Excel** · 根据业务会话的 `file_id` 调用 `GetWorksheetDBTables` 取得实际表名。只有一张表时直接使用。多表时，携带相同登录会话、用户和文件 ID 调用 `PreviewExcel`，省略 `sheet_name`，使用 `page_number = 1` 和 `page_size = 1`。这两个接口从同一份已就绪文件映射按工作簿顺序读取，核对数量后按顺序将工作表原名与实际表名配对。模型结合本轮问题和近期可见对话从名单选一张，有歧义时请用户补充。后续调用携带 `excel_default`、用户 ID、业务文件 ID 和完整聊天会话 ID。
 - **DB** · 通过 `ListTables` 确认当前连接的归属和本轮选中的表。对话改用另一连接或表时，以本次核实的表重新准备上下文。
-- 查询准备使用 `GetTableStruct` 和 `GetSampleData`。默认取 5 行，结构和样本取自当前范围内的工作副本或原表。模型输出操作类型、列和条件。查询还可以包含聚合、分组、排序和图表列。写入计划包含要改的列和值，更新和删除须有明确的筛选条件。
+- 查询准备使用 `GetTableStruct` 和 `GetSampleData`。默认取 5 行，结构和样本取自当前范围内的工作副本或原表。模型输出操作类型、列和条件。查询还可以包含聚合、分组、排序和图表列。查询和更新支持按行计算，可组合列、常量、四则运算、取余及数值、文本和空值处理函数。更新和删除须有明确的筛选条件，支持 IN 和 BETWEEN。确认前展示筛选范围和写入值或公式。仅讨论已有结果时，模型可以直接回答。
 - 在 Excel 和 DB 场景支持单表 `SELECT`、`INSERT`、`UPDATE`、`DELETE`。AI 根据已授权的表和列构造单条 SQL，用 `params` 传值，按读写类型使用 `SQLValidator`，再调用现有 `ExecuteSQL`。查询直接执行，新增、更新和删除在用户确认后作用于工作副本。表结构修改和跨表操作超出现有数据库服务的执行范围。 [数据库支持的 SQL](数据库子服务.md#351-sql-校验范围)
 - Provider 的工具列表保持为空。输入中的表内容属于待处理数据，`DatabaseRow.nulls` 用于区分 SQL 空值和空字符串。
 
@@ -197,13 +197,14 @@ AI 进程沿用现有子服务的启动与退出流程。
 
 **模型配置示例**
 
-将 [ai-models.example.json](../svc_aiService/ai-models.example.json) 复制为启动目录中的 `ai-models.json`。服务启动时加载 `models` 数组。示例的 `models` 包含 Ollama、兼容 OpenAI 的服务和 Gemini 三项。保留要使用的配置，填写实际地址、模型 ID 和所需密钥。
+将 [ai-models.example.json](../svc_aiService/ai-models.example.json) 复制为启动目录中的 `ai-models.json`。服务启动时加载 `models` 数组。示例预置本地 Ollama、DeepSeek、阿里云百炼 Qwen、PackyCode GPT 和 Gemini。端点和模型 ID 已填写；云端模型只需将 `apiKey` 占位符替换为自己的密钥，不使用的条目可以删除。
 
 - `configId` 在模型列表中唯一，历史会话用它找到原模型。保留已使用的配置 ID。
 - `baseUrl` 填 AI 进程能访问的服务根地址。示例假定 Ollama 与 AI 在同一运行环境。Ollama 在宿主机而 AI 在容器内时，填容器能访问的宿主机地址和端口。
 - `model.protocol` 使用 `ollama`、`openai` 或 `gemini`。`model.modelName` 填服务实际提供的模型 ID 或标签。`displayName` 和 `description` 用于界面展示。
 - `timeoutSeconds` 是单次模型请求的超时秒数。整轮回复时限另由 `--ai_reply_timeout_ms` 设置。
 - 本地 Ollama 可将 `apiKey` 留空。需要认证时，把真实密钥填入本地 `ai-models.json`。兼容 OpenAI 的服务在 `baseUrl` 中填写版本前缀，例如 `https://api.example.com/v1`，具体请求路径由 ModelBridge 拼接。
+- PackyCode 配置使用 `https://cf.api.fan/v1` 和 `gpt-5.5`。请使用允许第三方 OpenAI 兼容客户端调用的令牌组，并在 PackyCode 控制台启用对应 GPT 路由；仅限 Codex 客户端的令牌组不适用于本服务。
 
 ### 6.2 编译与启动
 

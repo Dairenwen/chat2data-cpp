@@ -203,7 +203,7 @@ export function ExcelPage() {
       title="智能 Excel 助手"
       chat={chatArea}
       data={data}
-      analysis={<AnalysisPanel result={assistant.chat.analysisResult} />}
+      chartEvent={assistant.chat.chartEvent} analysis={<AnalysisPanel rounds={assistant.chat.rounds} />}
       tab={tab}
       onTabChange={setTab}
     />

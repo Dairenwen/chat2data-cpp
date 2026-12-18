@@ -27,7 +27,7 @@
   --ember-text: #c43d00;
   --verdant: #1f8a65;
   --chart-1: #26251e;
-  --chart-2: #34785c;
+  --chart-2: #308369;
   --chart-3: #c08532;
   --chart-4: #f54e00;
   --chart-5: #cf2d56;
@@ -57,7 +57,7 @@
   --ember-text: #ff6a2b;
   --verdant: #3f9272;
   --chart-1: #efede6;
-  --chart-2: #3f9272;
+  --chart-2: #5ab699;
   --chart-3: #d49a45;
   --chart-4: #ff6a2b;
   --chart-5: #e0486d;
@@ -136,13 +136,13 @@
 @layer components {
   .page-shell { height: 100%; overflow-y: auto; animation: enter 220ms ease-out both; }
   .page-header { display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 28px; border-bottom: 1px solid var(--border); }
-  .page-header h1 { font-size: 16px; font-weight: 500; }
+  .page-header h1 { font-size: 1rem; font-weight: 500; }
   .page-body { width: 100%; max-width: 1280px; margin-inline: auto; padding: 28px; }
   .surface { border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
   .segmented { display: flex; width: fit-content; gap: 4px; padding: 4px; border-radius: 12px; background: var(--card); }
   .segmented button { border-radius: 8px; transition: background-color 180ms, box-shadow 180ms; }
   .segmented button[aria-pressed="true"], .segmented button[aria-selected="true"] { background: var(--background); box-shadow: 0 1px 5px #0000000a; }
-  .nav-link { position: relative; display: flex; height: 38px; align-items: center; gap: 10px; border-radius: 9px; padding: 0 12px; font-size: 14px; color: var(--muted-foreground); }
+  .nav-link { position: relative; display: flex; height: 38px; align-items: center; gap: 10px; border-radius: 9px; padding: 0 12px; font-size: 0.875rem; color: var(--muted-foreground); }
   .nav-link:hover { color: var(--foreground); background: var(--accent); }
   .nav-link[aria-current="page"] { color: var(--foreground); background: var(--accent); }
   .nav-link[aria-current="page"] svg { color: var(--verdant); }
@@ -197,9 +197,14 @@
   }
   .workspace-pane { border: 1px solid var(--border); border-radius: 16px; background: var(--background); overflow: hidden; }
   .sheet-table-viewport { overflow-x: hidden; }
+  .sheet-table-viewport, .sheet-horizontal-scroll { --sheet-scroll-size: 8px; }
+  @media (hover: hover) {
+    .question-actions { opacity: 0; pointer-events: none; }
+    .question:hover .question-actions, .question:focus-within .question-actions { opacity: 1; pointer-events: auto; }
+  }
   @supports selector(::-webkit-scrollbar) {
     .sheet-table-viewport { overflow-x: auto; scrollbar-width: auto; scrollbar-color: auto; }
-    .sheet-table-viewport::-webkit-scrollbar { width: 8px; }
+    .sheet-table-viewport::-webkit-scrollbar { width: var(--sheet-scroll-size); }
     .sheet-table-viewport::-webkit-scrollbar:horizontal { height: 0; }
     .sheet-table-viewport::-webkit-scrollbar-thumb {
       border-radius: 999px;
@@ -209,29 +214,34 @@
   .sheet-horizontal-scroll {
     --sheet-scroll-thumb-width: clamp(64px, 30%, 300px);
     appearance: none;
-    height: 18px;
+    height: var(--sheet-scroll-size);
     border-radius: 999px;
-    background: var(--secondary);
+    background: transparent;
     cursor: ew-resize;
   }
   .sheet-horizontal-scroll::-webkit-slider-thumb {
     appearance: none;
     width: var(--sheet-scroll-thumb-width);
-    height: 12px;
+    height: var(--sheet-scroll-size);
     border-radius: 999px;
-    background: var(--muted-foreground);
+    background: color-mix(in oklab, var(--foreground) 29%, transparent);
   }
   .sheet-horizontal-scroll::-moz-range-thumb {
     width: var(--sheet-scroll-thumb-width);
-    height: 12px;
+    height: var(--sheet-scroll-size);
     border: 0;
     border-radius: 999px;
-    background: var(--muted-foreground);
+    background: color-mix(in oklab, var(--foreground) 29%, transparent);
+  }
+  .chat-text, .prose-chat {
+    font-size: 0.875rem;
+    line-height: 1.65;
   }
   .composer { border: 1px solid var(--border); border-radius: 24px; background: var(--card); box-shadow: 0 4px 20px #00000005; }
   .composer:focus-within { border-color: color-mix(in oklab, var(--foreground) 26%, transparent); box-shadow: 0 4px 24px #00000009; }
   .empty-icon { display: grid; width: 52px; height: 52px; place-items: center; border-radius: 16px; background: var(--card); color: var(--muted-foreground); }
   [data-radix-popper-content-wrapper] { z-index: 60 !important; }
+  [data-radix-popper-content-wrapper]:has(.diagram-menu) { z-index: 80 !important; }
   [role="menu"], [role="listbox"], [role="dialog"] { animation: enter 160ms ease-out both; }
   @media (max-width: 639px) {
     .page-header { min-height: 56px; padding: 12px 16px; }

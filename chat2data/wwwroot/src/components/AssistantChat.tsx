@@ -20,7 +20,7 @@ type Props = {
 
 // 三种对话共用消息、模型选择和输入区，上传入口由 Excel 页提供。
 export function AssistantChat({ assistant, kind, busy, compact = false, onCreate, onSend, onAttach }: Props) {
-  const { chat, models, sessionId, modelName, creating, history, retryHistory } = assistant
+  const { chat, models, sessionId, creating, history, retryHistory } = assistant
   const Icon = kind === "excel" ? FileSpreadsheet : kind === "db" ? Database : MessageSquare
   const [transcriptOpen, setTranscriptOpen] = useState(false)
   const transcriptId = useId()
@@ -51,11 +51,11 @@ export function AssistantChat({ assistant, kind, busy, compact = false, onCreate
               </Button>
             )}
           </div>
-        ) : <MessageList messages={chat.messages} streaming={chat.streaming} onRetry={chat.retry} />}
+        ) : <MessageList key={sessionId} sessionId={sessionId} onResend={onSend} canConfirm={kind !== "plain"} busy={busy} messages={chat.messages} streaming={chat.streaming} onRetry={() => chat.retry(models.modelId, models.selected?.modelName)} />}
       </div>
       {compact && (
         <Button
-          variant="outline" size="sm" className="absolute right-6 -top-8"
+          variant="outline" size="sm" className="absolute left-1/2 -top-8 -translate-x-1/2 gap-1.5 whitespace-nowrap leading-none [&_svg]:block"
           aria-controls={transcriptId} aria-expanded={transcriptOpen}
           onClick={() => setTranscriptOpen((open) => !open)}
         >
@@ -76,7 +76,7 @@ export function AssistantChat({ assistant, kind, busy, compact = false, onCreate
         footer={<ModelSelect
           models={models.models} loading={models.loading} error={models.error}
           value={models.modelId} onChange={models.setModelId}
-          lockedName={sessionId ? modelName || "已锁定" : undefined}
+          disabled={creating || history.loading || chat.streaming}
         />}
       />
     </div>

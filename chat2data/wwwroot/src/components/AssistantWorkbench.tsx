@@ -15,6 +15,7 @@ type Props = {
   chat: (compact: boolean) => ReactNode
   data: ReactNode
   analysis: ReactNode
+  chartEvent: number
   dataLabel?: string
   dataToolbar?: ReactNode
   tab: Tab
@@ -29,7 +30,7 @@ const tabs: { value: Tab; label: string; icon: typeof Table2 }[] = [
 const minDataWidth = 34
 const fullscreenThreshold = 88
 
-export function AssistantWorkbench({ title, chat, data, analysis, dataLabel = "文件预览", dataToolbar, tab, onTabChange }: Props) {
+export function AssistantWorkbench({ title, chat, data, analysis, chartEvent, dataLabel = "文件预览", dataToolbar, tab, onTabChange }: Props) {
   const [view, setView] = useState<View>("split")
   const [mobile, setMobile] = useState<MobileTab>(aiEnabled ? "chat" : "data")
   const [dataWidth, setDataWidth] = useState(45)
@@ -41,6 +42,15 @@ export function AssistantWorkbench({ title, chat, data, analysis, dataLabel = "�
   const desktop = useMediaQuery("(min-width: 768px)")
   const fullscreen = desktop && view === "fullscreen"
   const dataPanelId = useId()
+  // 只响应当前页面新收到的图表，恢复历史和普通文字追问不抢占视图。
+  const lastChart = useRef(chartEvent)
+  useEffect(() => {
+    if (chartEvent === lastChart.current) return
+    lastChart.current = chartEvent
+    onTabChange("analysis")
+    setView(current => current === "closed" ? "split" : current)
+    if (!desktop) setMobile("analysis")
+  }, [chartEvent, desktop, onTabChange])
 
   useEffect(() => {
     if (!fullscreen) return

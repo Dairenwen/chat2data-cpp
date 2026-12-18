@@ -301,7 +301,9 @@ namespace chat2data
             const auto &record = *found->second;
             auto &entry = *result.add_chat_session_lists();
             entry.set_chat_session_id(session.sessionId);
-            entry.set_model_name(record.modelName);
+            const auto current = std::find_if(_models.begin(), _models.end(), [&](const auto &model)
+                                              { return model.configId == session.modelConfigId; });
+            entry.set_model_name(current == _models.end() ? record.modelName : ModelName(*current));
             entry.set_session_type(Scene(record.sessionType));
             entry.set_title(session.title);
             entry.set_created_at(session.createdAt);
@@ -331,7 +333,9 @@ namespace chat2data
             result.set_db_connection_info(row.dbConnectionInfo.get());
         // 每轮的工具结果紧跟助手回答。遇到下一条用户消息时结束上一轮关联
         AIHistoryMessage *reply = nullptr;
-        for (const auto &message : ReadMessages(row.chatSessionId))
+        const auto snapshot = ReadSession(row.chatSessionId);
+        result.set_model_config_id(snapshot.modelConfigId);
+        for (const auto &message : snapshot.messages)
         {
             // 将工具调用结果单独作为一条可见消息，便于前端展示和用户确认
             if (message.role == modelBridge::MessageRole::Tool && reply)
@@ -353,6 +357,12 @@ namespace chat2data
             entry.set_timestamp(message.createdAt);
             entry.set_role(modelBridge::roleName(message.role));
             reply = message.role == modelBridge::MessageRole::Assistant ? &entry : nullptr;
+            if (reply)
+            {
+                const auto current = std::find_if(_models.begin(), _models.end(), [&](const auto &model)
+                                                  { return model.configId == message.modelConfigId; });
+                entry.set_model_name(current == _models.end() ? message.modelName : ModelName(*current));
+            }
             if (reply && row.sessionType != "plain")
             {
                 const auto data = Utils::ParseJsonObject(message.content);
