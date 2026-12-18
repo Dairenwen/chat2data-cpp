@@ -216,6 +216,7 @@ namespace chat2data
             auto row = _data.LockOwned(session.userId, session.chatSessionId);
             EraseSession(*row, transaction, Utils::GenerateUUID());
         }
+        INF("AI 会话恢复完成，会话数量 {}", sessions.size());
     }
 
     void AIBusiness::GetModels(GetModelsResult &result)
@@ -412,6 +413,7 @@ namespace chat2data
                     request.request_id(), session.chatSessionId, response.error_code());
                 throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
             }
+            INF("释放 Excel 会话副本完成，请求 ID {}，会话 ID {}，文件 ID {}", request.request_id(), session.chatSessionId, request.file_id());
         }
 
         // 副本清理完成后，再依次删除历史消息和业务会话。
@@ -419,6 +421,7 @@ namespace chat2data
         auto deletion = _data.Begin();
         _data.Delete(session);
         deletion.commit();
+        INF("AI 会话清理完成，会话 ID {}，会话类型 {}", session.chatSessionId, session.sessionType);
     }
 
     void AIBusiness::DeleteSession(const DeleteSessionRequest &request)

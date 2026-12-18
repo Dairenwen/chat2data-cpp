@@ -11,7 +11,6 @@
 #include "errorHandler.hpp"
 #include "utils.hpp"
 
-#include <cstdlib>
 #include <set>
 #include <utility>
 
@@ -27,7 +26,10 @@ namespace chat2data
             {
                 auto channel = channels.getNode(name);
                 if (!channel)
+                {
+                    WRN("服务节点不可用，服务名 {}，请求类型 {}，请求 ID {}", name, request.GetDescriptor()->name(), request.request_id());
                     throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
+                }
 
                 Stub stub(channel.get());
                 brpc::Controller controller;
@@ -37,7 +39,8 @@ namespace chat2data
                 // 空回执让写入和邮件按结果未知处理，避免用户误以为可以直接重发。
                 if (controller.Failed())
                 {
-                    WRN("AI 调用 {} 失败，请求 ID {}，RPC 错误码 {}", name, request.request_id(), controller.ErrorCode());
+                    WRN("调用 {} RPC 失败，请求类型 {}，请求 ID {}，RPC 错误码 {}",
+                        name, request.GetDescriptor()->name(), request.request_id(), controller.ErrorCode());
                     return Response{};
                 }
                 return response;
@@ -92,10 +95,6 @@ namespace chat2data
         // 通过脚手架中封装好的 BreezeODB 和 Breezeredis 访问 MySQL 和 Redis，业务层只关心数据
         AIData data(BreezeODB::DBFactory::mysql(_config.mysql), Breezeredis::RedisFactory::create(_config.redis), _config.mysql.db);
 
-        // 开发容器使用 QEMU 时，gRPC 默认事件循环会漏掉续租。
-        // 在创建 etcd 客户端前选用 poll，部署环境已指定的设置优先。
-        setenv("GRPC_POLL_STRATEGY", "poll", 0);
-
         // 先取得下游节点，启动恢复时可能需要释放上次未清理的 Excel 副本。
         auto server = std::make_unique<AIServer>();
         server->_channels = std::make_unique<SvcChannels>();
@@ -110,12 +109,18 @@ namespace chat2data
             [&channels, watched](const std::string &name, const std::string &address)
             {
                 if (watched.count(name))
+                {
                     channels.addNode(name, address);
+                    INF("服务上线 {} {}", name, address);
+                }
             },
             [&channels, watched](const std::string &name, const std::string &address)
             {
                 if (watched.count(name))
+                {
                     channels.delNode(name, address);
+                    INF("服务下线 {} {}", name, address);
+                }
             });
         if (!server->_watcher->watch())
             throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
@@ -127,7 +132,7 @@ namespace chat2data
         server->_service = std::make_unique<AIServiceImpl>(*server->_business, _config.reply_timeout);
         server->_listener = std::make_unique<brpc::Server>();
         brpc::ServerOptions options;
-        options.has_builtin_services = false;
+        options.has_builtin_services = false; // 不启用内置的健康检查和状态页
         if (server->_listener->AddService(server->_service.get(), brpc::SERVER_DOESNT_OWN_SERVICE) != 0 ||
             server->_listener->Start(_config.port, &options) != 0)
             throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
@@ -135,7 +140,7 @@ namespace chat2data
         server->_provider = std::make_unique<SvcProvider>(_config.registry_address, _config.service_name, _config.service_address);
         if (!server->_provider->registry())
             throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
-        INF("AI RPC 服务已注册，服务名 {}，节点地址 {}", _config.service_name, _config.service_address);
+        INF("RPC 服务已注册，服务名 {}，节点地址 {}", _config.service_name, _config.service_address);
         return server;
     }
 }

@@ -103,6 +103,8 @@ insert 和 update 用 values 数组传入 column、value。update 和 delete 需
             auto response = Call(callback, request, missing_response);
             // 资源失效统一提示数据不可用，数据库返回的明确执行错误保留原码。
             const auto code = static_cast<ErrorCode>(response.error_code());
+            if (code != ErrorCode::SUCCESS)
+                WRN("数据 RPC 返回业务错误，请求类型 {}，请求 ID {}，下游错误码 {}", request.GetDescriptor()->name(), request.request_id(), response.error_code());
             switch (code)
             {
             case ErrorCode::SUCCESS:
@@ -446,6 +448,8 @@ insert 和 update 用 values 数组传入 column、value。update 和 delete 需
         auto model_session = ReadSession(session.chatSessionId);
         const auto &model = Model(model_session.modelConfigId);
         check_open();
+        // 记录本轮使用的场景和模型，问题正文及样本数据仅用于业务处理。
+        INF("AI 问答开始，请求 ID {}，会话 ID {}，会话类型 {}，模型配置 ID {}", request.request_id(), session.chatSessionId, session.sessionType, model.configId);
         const auto &question = request.message();
         const auto &messages = model_session.messages;
         const bool plain = session.sessionType == "plain";
@@ -579,6 +583,7 @@ insert 和 update 用 values 数组传入 column、value。update 和 delete 需
         // 查询结果交给模型组织正文，图表数据仍从实际返回行中取得。
         check_open();
         const auto data = Result(_dependencies.execute, plan.statement);
+        INF("AI 数据查询完成，请求 ID {}，会话 ID {}，返回行数 {}", request.request_id(), session.chatSessionId, data.rows_size());
         // 总结沿用问题、表名和对话历史，只补充实际结果，样本仅供规划阶段使用。
         input["result"] = AIQueryRows(data.columns(), data.rows());
         // 查询已发出时等它返回，回复已关闭则在调用总结模型前结束本轮。
@@ -587,6 +592,7 @@ insert 和 update 用 values 数组传入 column、value。update 和 delete 需
         check_open();
         const auto analysis = BuildAICharts(plan.chart, data);
         const auto id = Commit(session, model_session, model, question, answer, &analysis);
+        INF("AI 分析结果已保存，请求 ID {}，会话 ID {}，图表数量 {}", request.request_id(), session.chatSessionId, analysis.charts_size());
         // 每次成功分析都返回本轮结果，空图表列表也能让结果区清除上一轮的图表。
         SendMessageFrame frame;
         *frame.mutable_analysis_result() = analysis;
