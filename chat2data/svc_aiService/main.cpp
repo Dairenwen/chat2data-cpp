@@ -26,12 +26,12 @@ DEFINE_string(mysql_host, "dev-mysql", "MySQL 服务地址");
 DEFINE_uint32(mysql_port, 3306, "MySQL 端口");
 DEFINE_string(mysql_database, "chat2data", "业务数据库");
 DEFINE_string(mysql_user, "root", "MySQL 用户名");
-DEFINE_string(mysql_password, "123456", "MySQL 密码");
+DEFINE_string(mysql_password, "", "MySQL 密码");
 DEFINE_string(redis_host, "dev-redis", "Redis 服务地址");
 DEFINE_int32(redis_port, 6379, "Redis 端口");
 DEFINE_int32(redis_db, 0, "Redis 数据库编号");
 DEFINE_string(redis_user, "default", "Redis 用户名");
-DEFINE_string(redis_password, "123456", "Redis 密码");
+DEFINE_string(redis_password, "", "Redis 密码");
 
 namespace
 {

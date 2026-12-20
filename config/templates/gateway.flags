@@ -1,0 +1,9 @@
+--log_level=info
+--gateway_address=0.0.0.0
+--gateway_port=9000
+--etcd_address=http://dev-etcd:2379
+--user_service=userService
+--get_code_rpc_timeout_ms=35000
+--file_service=fileService
+--db_service=dbService
+--ai_service=aiService

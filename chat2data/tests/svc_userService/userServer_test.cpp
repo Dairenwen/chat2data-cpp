@@ -173,7 +173,7 @@ namespace
         bool Start(int port, const std::vector<std::string> &flags = {})
         {
             std::vector<std::string> args{
-                "--user_port=" + std::to_string(port),
+                USER_TEST_FLAGS_ARG, "--user_port=" + std::to_string(port),
                 "--user_service=user-server-" + prefix};
             args.insert(args.end(), flags.begin(), flags.end());
             return server.Start(std::move(args));

@@ -1,5 +1,7 @@
 # Excel 解析子服务设计
 
+> 启动配置见 [excel.flags 模板](../../config/templates/excel.flags)。本地读取 `config/local/excel.flags`，Compose 只读挂载 `config/docker/excel.flags`。参数表以本地开发环境为例，容器注册地址与凭据按[部署指南](../../deploy/README.md)配置。
+
 ## 1. 结构设计
 
 Excel 解析子服务由文件子服务通过 brpc 调用，提供工作表名称查询和结构化数据解析。文件子服务负责原文件存储，并将解析结果交给存储服务入库。浏览器通过网关发起上传。 [网关子服务](网关子服务.md)

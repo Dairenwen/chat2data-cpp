@@ -2,6 +2,7 @@
 
 #include "BreezeLog.hpp"
 #include "dbSql.hpp"
+#include <set>
 #include "utils.hpp"
 
 #include <algorithm>
@@ -25,6 +26,9 @@ namespace chat2data
         int ConfigureSQLite(sqlite3 *database, char **, const sqlite3_api_routines *)
         {
             sqlite3_progress_handler(database, 1000, InterruptExpired, nullptr);
+            const auto rc = sqlite3_db_config(database, SQLITE_DBCONFIG_ENABLE_FKEY, 1, nullptr);
+            if (rc != SQLITE_OK)
+                return rc;
             return sqlite3_db_config(database, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr);
         }
     }
@@ -35,6 +39,29 @@ namespace chat2data
             return;
         const auto error = Clock::now() >= deadline ? ErrorCode::DB_TIMEOUT : code;
         WRN("数据库驱动操作失败，业务错误码 {}，驱动错误码 {}", static_cast<int>(error), status.error->code);
+        const auto driver = status.error->code;
+        if (error == ErrorCode::DB_SQL_FAILED)
+        {
+            switch (driver)
+            {
+            case SQLITE_CONSTRAINT_FOREIGNKEY:
+            case 1452:
+                throw Chat2DataException(error, ErrorDetail::ForeignKey);
+            case SQLITE_CONSTRAINT_UNIQUE:
+            case SQLITE_CONSTRAINT_PRIMARYKEY:
+            case 1062:
+                throw Chat2DataException(error, ErrorDetail::Duplicate);
+            case SQLITE_CONSTRAINT_NOTNULL:
+            case 1048:
+            case 1364:
+                throw Chat2DataException(error, ErrorDetail::Required);
+            case SQLITE_CONSTRAINT_CHECK:
+            case 3819:
+                throw Chat2DataException(error, ErrorDetail::Check);
+            }
+        }
+        if (error == ErrorCode::DB_BACKUP_FAILED && (driver == 1142 || driver == 1044))
+            throw Chat2DataException(error, ErrorDetail::Permission);
         throw Chat2DataException(error);
     }
 
@@ -327,13 +354,13 @@ namespace chat2data
                 "OR EXTRA LIKE '%STORED GENERATED%' OR EXTRA LIKE '%INVISIBLE%')",
                 {table});
             if (DBQueryUtils::ReadCount(One(unsupported)[0]) != 0)
-                throw Chat2DataException(kBackupError);
+                throw Chat2DataException(kBackupError, ErrorDetail::Hidden);
             const auto references = database.executeQuery(
                 "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE() "
                 "AND BINARY TABLE_NAME=BINARY ? AND CONSTRAINT_TYPE='FOREIGN KEY'",
                 {table});
             if (DBQueryUtils::ReadCount(One(references)[0]) != 0)
-                throw Chat2DataException(kBackupError);
+                throw Chat2DataException(kBackupError, ErrorDetail::MySQLForeign);
 
             // 2. 用 LIKE 创建连接级临时表，保留列定义、主键和唯一索引。
             const auto source = database.quoteIdentifier(table);
@@ -354,7 +381,7 @@ namespace chat2data
                 // 如果原表下一个编号比副本最大值加 1 大很多，就拒绝创建副本，防止因原表曾删除末尾记录而让编号回退
                 const auto next = DBQueryUtils::ReadCount(options[1]);
                 if (next > largest && next - largest > 1)
-                    throw Chat2DataException(kBackupError);
+                    throw Chat2DataException(kBackupError, ErrorDetail::Sequence);
             }
         }
 
@@ -389,15 +416,31 @@ namespace chat2data
             return sql.substr(paren->offset);
         }
 
-        void SQLiteBackup(IDatabase &database, const std::string &table, const std::string &name, const TableInfo &schema)
+        void SQLiteBackup(IDatabase &database, const std::string &table, const std::string &name, const TableInfo &schema, std::set<std::string> &visiting, std::set<std::string> &ready)
         {
-            // 1. 读取原表 DDL，并拒绝含外键或生成/隐藏列等暂不支持结构的表。
+            // TEMP 外键只能引用 TEMP 父表。在副本的独立连接中按依赖顺序复制，保留主键和唯一索引。
+            const auto key = Utils::ToAsciiLower(table);
+            if (ready.count(key))
+                return;
+            if (visiting.size() >= 32 || !visiting.insert(key).second)
+                throw Chat2DataException(kBackupError, ErrorDetail::Parent);
             const auto definition = database.executeQuery("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", {table});
             const auto &sql = std::get<std::string>(One(definition)[0]);
             const auto table_tokens = SQLiteDefinitionTokens(sql);
-            const auto unsupported = database.executeQuery("SELECT (SELECT COUNT(*) FROM pragma_foreign_key_list(?, 'main')) + (SELECT COUNT(*) FROM pragma_table_xinfo(?, 'main') WHERE hidden<>0)", {table, table});
+            const auto unsupported = database.executeQuery("SELECT COUNT(*) FROM pragma_table_xinfo(?, 'main') WHERE hidden<>0", {table});
             if (DBQueryUtils::ReadCount(One(unsupported)[0]) != 0)
-                throw Chat2DataException(kBackupError);
+                throw Chat2DataException(kBackupError, ErrorDetail::Hidden);
+            const auto parents = database.executeQuery(R"(SELECT DISTINCT "table" FROM pragma_foreign_key_list(?, 'main'))", {table});
+            DBDeadline::Check(parents, kBackupError);
+            for (const auto &row : parents.rows)
+            {
+                const auto parent = database.getTableStruct(std::get<std::string>(row[0]));
+                if (!parent)
+                    throw Chat2DataException(kBackupError, ErrorDetail::Parent);
+                SQLiteBackup(database, parent.value.name, parent.value.name, parent.value, visiting, ready);
+            }
+            visiting.erase(key);
+            ready.insert(key);
             const auto source = database.quoteIdentifier(table);
             const auto copy = database.quoteIdentifier(name);
 
@@ -450,7 +493,10 @@ namespace chat2data
         if (type == DBType::MYSQL)
             MySQLBackup(*backup.database, table, backup.database->quoteIdentifier(backup.table), backup.schema);
         else
-            SQLiteBackup(*backup.database, table, backup.table, backup.schema);
+        {
+            std::set<std::string> visiting, ready;
+            SQLiteBackup(*backup.database, table, backup.table, backup.schema, visiting, ready);
+        }
         return backup;
     }
 }

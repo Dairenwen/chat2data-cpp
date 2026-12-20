@@ -15,9 +15,9 @@ DEFINE_string(notify_address, "", "注册的 RPC 地址，默认使用 dev-env-s
 DEFINE_string(registry_address, "http://dev-etcd:2379", "etcd 注册端点");
 DEFINE_string(log_level, "info", "BreezeLog 日志级别");
 DEFINE_string(smtp_url, "smtps://smtp.qq.com:465", "SMTP 服务器地址");
-DEFINE_string(smtp_username, "3484725023@qq.com", "SMTP 登录账号");
-DEFINE_string(smtp_password, "lshcqpcfdmilchjj", "SMTP 客户端授权码");
-DEFINE_string(smtp_from, "3484725023@qq.com", "发件邮箱，默认沿用 SMTP 登录账号");
+DEFINE_string(smtp_username, "", "SMTP 登录账号");
+DEFINE_string(smtp_password, "", "SMTP 客户端授权码");
+DEFINE_string(smtp_from, "", "发件邮箱，默认沿用 SMTP 登录账号");
 DEFINE_string(smtp_login_options, "AUTH=LOGIN", "SMTP 认证选项");
 DEFINE_string(mail_html_path, NOTIFY_DEFAULT_MAIL_TEMPLATE, "验证码邮件 HTML 模板路径");
 DEFINE_uint32(mail_max_tasks, 32, "邮件队列最大任务数");

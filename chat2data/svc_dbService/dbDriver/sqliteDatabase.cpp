@@ -23,7 +23,7 @@ namespace chat2data
         Result sqliteError(sqlite3 *connection, int code)
         {
             // 从连接取得最近一次 SQLite 错误的说明，和调用返回的错误码一起交给上层。
-            return failed<Result>(code, sqlite3_errmsg(connection));
+            return failed<Result>(code == SQLITE_CONSTRAINT ? sqlite3_extended_errcode(connection) : code, sqlite3_errmsg(connection));
         }
 
         // sqlite3_finalize 销毁已准备的语句，释放执行语句用到的资源。

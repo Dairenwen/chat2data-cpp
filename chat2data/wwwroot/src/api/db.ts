@@ -22,7 +22,7 @@ export type DatabaseConfig =
 
 export type TableData = {
   tableSchema: { columnInfo: { name: string; type: string }[] }
-  tableData: { rows: { cells: string[] }[] }
+  tableData: { rows: { cells: string[] }[]; totalRows: number; currentPage: number; totalPages: number; pageSize: number }
 }
 
 export type ConnectionStatus = { tempTables?: string[]; hasModifications?: boolean }
@@ -43,8 +43,8 @@ export const db = {
   },
   disconnect: (connectionId: string) => request("/api/db/disconnect", { body: { connectionId } }),
   // forceOriginal 为 true 时读取原表，否则读取备份表（若存在）。
-  tableData: (connectionId: string, tableName: string, forceOriginal: boolean) =>
-    request<TableData>("/api/db/table/data", { body: { connectionId, tableName, forceOriginal } }),
+  tableData: (connectionId: string, tableName: string, forceOriginal: boolean, pageNumber: number, pageSize: number) =>
+    request<TableData>("/api/db/table/data", { body: { connectionId, tableName, forceOriginal, pageNumber, pageSize } }),
   // tempTables 与 hasModifications 位于响应顶层。
   connectionStatus: (connectionId: string) =>
     request<ConnectionStatus>("/api/db/connection/status", { body: { connectionId }, whole: true }),

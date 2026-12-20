@@ -710,7 +710,14 @@ namespace
             auto *column = result->mutable_table_schema()->add_column_info();
             column->set_name("product");
             column->set_type("TEXT");
-            result->mutable_table_data()->add_rows()->add_cells(request->force_original() ? "键盘" : "鼠标");
+            EXPECT_EQ(request->page_number(), request->force_original() ? 0u : 2u);
+            EXPECT_EQ(request->page_size(), request->force_original() ? 0u : 50u);
+            auto *data = result->mutable_table_data();
+            data->set_total_rows(request->force_original() ? 1 : 100);
+            data->set_total_pages(request->force_original() ? 1 : 2);
+            data->set_current_page(request->force_original() ? 1 : 2);
+            data->set_page_size(50);
+            data->add_rows()->add_cells(request->force_original() ? "键盘" : "鼠标");
         }
 
         void GetConnTempTables(google::protobuf::RpcController *, const chat2Data::GetConnTempTablesRequest *request,
@@ -838,11 +845,17 @@ namespace
                                                 ErrorCode::SUCCESS, 200, body));
         EXPECT_EQ(body["result"]["tableData"]["rows"][0]["cells"][0].asString(), "键盘");
         query["forceOriginal"] = false;
+        query["pageNumber"] = 2;
+        query["pageSize"] = 50;
         ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/db/table/data", "backup", query), "backup",
                                                 ErrorCode::SUCCESS, 200, body));
         EXPECT_EQ(body["result"]["tableSchema"]["columnInfo"][0]["name"].asString(), "product");
         EXPECT_EQ(body["result"]["tableSchema"]["columnInfo"][0]["type"].asString(), "TEXT");
         EXPECT_EQ(body["result"]["tableData"]["rows"][0]["cells"][0].asString(), "鼠标");
+        EXPECT_EQ(body["result"]["tableData"]["totalRows"].asUInt64(), 100u);
+        EXPECT_EQ(body["result"]["tableData"]["currentPage"].asUInt(), 2u);
+        EXPECT_EQ(body["result"]["tableData"]["totalPages"].asUInt64(), 2u);
+        EXPECT_EQ(body["result"]["tableData"]["pageSize"].asUInt(), 50u);
         ASSERT_NO_FATAL_FAILURE(ExpectJsonReply(post("/api/db/table/data", "expired", query, "expired-session"),
                                                 "expired", ErrorCode::USER_SESSION_NOT_FOUND, 401, body));
 

@@ -91,6 +91,10 @@ namespace chat2data
                                                   "CREATE UNIQUE INDEX unique_extra ON items(extra) WHERE extra IS NOT NULL;"
                                                   "INSERT INTO items VALUES(1,'one',x'00FF'),(2,'two',NULL),(3,'three',x'');"
                                                   "INSERT INTO items(id,name) VALUES(20,'erased'); DELETE FROM items WHERE id=20;"
+                                                  "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT);"
+                                                  "INSERT INTO products VALUES(1,'cup'),(2,'pen');"
+                                                  "CREATE TABLE sales(id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL, quantity INTEGER, sale_date DATE, FOREIGN KEY(product_id) REFERENCES products(id));"
+                                                  "INSERT INTO sales VALUES(1,1,2,'2026-12-01');"
                                                   "CREATE TABLE empty(value TEXT); CREATE TABLE private_data(value TEXT);"
                                                   "INSERT INTO private_data VALUES(CAST(x'FF41' AS TEXT))",
                                                   nullptr, nullptr, nullptr));
@@ -253,6 +257,45 @@ namespace chat2data
                                                             { business->ExecuteSQL(context, "SELECT missing FROM items", {}); }));
             business->Connections().DeleteUser(context.user);
             EXPECT_FALSE(business->Connections().IsSQLiteInUse(identity.file));
+        }
+
+        TEST_F(DBSQLite, ForeignKeyBatchIsAtomicAndIsolated)
+        {
+            const auto context = Connect();
+            chat2Data::GetTableStructResult planning;
+            business->GetTableStruct(context, "sales", false, &planning);
+            ASSERT_EQ(1, planning.references_size());
+            const auto &field = planning.references(0);
+            EXPECT_EQ("product_id", field.column());
+            EXPECT_EQ("products", field.parent_table());
+            EXPECT_EQ("id", field.parent_column());
+            EXPECT_TRUE(field.complete());
+            ASSERT_EQ(2, field.keys_size());
+            EXPECT_EQ(1, planning.row_count());
+            const auto run = [&](const std::string &sql) { return business->ExecuteSQL(context, sql, {}); };
+            EXPECT_EQ(2U, run("INSERT INTO sales (id,product_id,quantity,sale_date) VALUES (2,1,4,'2026-12-06'),(3,2,5,'2026-12-07')").result.affectedRows);
+            try
+            {
+                run("INSERT INTO sales (id,product_id) VALUES (4,1),(5,99)");
+                FAIL() << "外键无效时应回滚整批";
+            }
+            catch (const Chat2DataException &failure)
+            {
+                EXPECT_EQ(ErrorCode::DB_SQL_FAILED, failure.Code());
+                EXPECT_EQ(ErrorDetail::ForeignKey, knownDetail(failure.Description()));
+            }
+            EXPECT_EQ(3, std::get<std::int64_t>(run("SELECT COUNT(*) FROM sales").result.rows[0][0]));
+            planning.Clear();
+            business->GetTableStruct(context, "sales", false, &planning);
+            EXPECT_EQ(3, planning.row_count());
+            ASSERT_EQ(1, planning.references_size());
+            EXPECT_EQ(2, planning.references(0).keys_size());
+            EXPECT_EQ(1U, business->GetTableData(context, "sales", true, 1, 2).result.rows.size());
+            EXPECT_EQ(1U, run("UPDATE sales SET product_id=2 WHERE id=1").result.affectedRows);
+            EXPECT_EQ(1U, run("DELETE FROM sales WHERE id=3").result.affectedRows);
+            EXPECT_EQ(std::vector<std::string>{"sales"}, business->GetConnTempTables(context));
+            business->Connections().DeleteUser(context.user);
+            EXPECT_EQ(1U, business->GetTableData(Connect(), "sales", false, 1, 2).result.rows.size());
         }
 
         TEST_F(DBSQLite, TableNamesUseSQLiteCaseRules)

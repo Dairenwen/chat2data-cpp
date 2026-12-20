@@ -163,6 +163,17 @@ namespace
                     response.set_error_code(static_cast<int>(schema_error));
                     return response;
                 }
+                if (use_references)
+                {
+                    response.mutable_result()->set_row_count(5);
+                    auto *field = response.mutable_result()->add_references();
+                    field->set_column("category");
+                    field->set_parent_table("products");
+                    field->set_parent_column("id");
+                    field->set_complete(complete_keys);
+                    field->add_keys(1);
+                    field->add_keys(3);
+                }
                 auto *table = response.mutable_result()->mutable_table_schema();
                 table->set_table_name(request.table_name());
                 table->add_column_info()->set_name("category");
@@ -243,7 +254,10 @@ namespace
                     return R"({"worksheet":"销量"})";
                 }
                 if (system.find("读写计划") != std::string::npos)
+                {
+                    planning_input = Utils::ParseJsonObject(input);
                     return plan;
+                }
                 const bool analysis = system.find("数据分析助手") != std::string::npos;
                 summarized = summarized || analysis;
                 if (analysis)
@@ -380,6 +394,9 @@ namespace
         std::string summary = "配件共有 12 件。";
         std::string summary_input;
         bool summarized = false;
+        Json::Value planning_input;
+        bool use_references = false;
+        bool complete_keys = true;
         bool single_sheet = false;
         bool missing_sql_response = false;
         ErrorCode write_error = ErrorCode::SUCCESS;
@@ -640,6 +657,23 @@ namespace
         EXPECT_EQ(10, calls[0].params(1).int_value());
     }
 
+    TEST(AIExpressionTest, RepeatedColumnsFormCompleteRows)
+    {
+        DatabaseTableSchema schema;
+        schema.add_column_info()->set_name("id");
+        schema.add_column_info()->set_name("qty");
+        auto plan = Utils::ParseJsonObject(R"({"operation":"insert","values":[{"column":"id","value":6},{"column":"qty","value":4},{"column":"id","value":7},{"column":"qty","value":5}]})");
+        const auto result = BuildAIPlan(plan, schema, "sales");
+        EXPECT_EQ("INSERT INTO `sales` (`id`, `qty`) VALUES (?, ?), (?, ?)", result.statement.sql());
+        ASSERT_EQ(4, result.statement.params_size());
+        EXPECT_EQ(7, result.statement.params(2).int_value());
+        plan["values"].resize(3);
+        EXPECT_THROW(BuildAIPlan(plan, schema, "sales"), Chat2DataException);
+        plan["operation"] = "update";
+        plan["filters"] = Utils::ParseJsonObject(R"({"a":[{"column":"id","operator":"=","value":1}]})")["a"];
+        EXPECT_THROW(BuildAIPlan(plan, schema, "sales"), Chat2DataException);
+    }
+
     TEST(AIExpressionTest, ProjectionAndInvalidOperands)
     {
         DatabaseTableSchema schema;
@@ -657,6 +691,23 @@ namespace
     }
 
     // 新增、更新、删除都先返回计划。数据库接收一次已确认的参数化语句。
+    TEST_F(AIServiceTest, CheckIntegerReferencesBeforeConfirmation)
+    {
+        Start();
+        use_references = true;
+        const auto id = Create(AI_CHAT_SESSION_TYPE_DB);
+        plan = R"({"operation":"insert","values":[{"column":"category","value":1},{"column":"qty","value":2},{"column":"category","value":5},{"column":"qty","value":3}]})";
+        const auto answer = Text(Send(Question(id, "新增两条记录", true)));
+        EXPECT_NE(std::string::npos, answer.find("products.id"));
+        EXPECT_EQ(std::string::npos, answer.find("确认执行"));
+        EXPECT_EQ(5, planning_input["rowCount"].asInt());
+        EXPECT_EQ(3, planning_input["references"][0]["keys"][1].asInt());
+        EXPECT_TRUE(calls.empty());
+        complete_keys = false;
+        EXPECT_NE(std::string::npos, Text(Send(Question(id, "使用指定编号", true))).find("确认执行"));
+        EXPECT_TRUE(calls.empty());
+    }
+
     TEST_F(AIServiceTest, ConfirmEachWriteOnce)
     {
         Start();

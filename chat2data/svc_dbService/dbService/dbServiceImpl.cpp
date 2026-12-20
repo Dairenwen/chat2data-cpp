@@ -81,6 +81,7 @@ namespace chat2data
             response.set_request_id(request.request_id());
             // 统一回传请求 ID、执行业务，再校验完整响应的序列化大小。
             auto error = ErrorCode::SUCCESS;
+            std::string detail;
             try
             {
                 CheckId(request.request_id());
@@ -91,6 +92,7 @@ namespace chat2data
             catch (const Chat2DataException &failure)
             {
                 error = failure.Code();
+                detail = failure.Description();
             }
             catch (const std::exception &)
             {
@@ -102,7 +104,7 @@ namespace chat2data
                 response.Clear();
                 response.set_request_id(request.request_id());
                 response.set_error_code(static_cast<int>(error));
-                response.set_error_msg(error2String(error));
+                response.set_error_msg(detail.empty() ? error2String(error) : detail);
                 WRN("数据库 RPC {} 失败，请求 ID {}，连接 ID {}，文件 ID {}，错误码 {}",
                     method, request.request_id(), connection_id, file_id, static_cast<int>(error));
             }
@@ -385,7 +387,7 @@ namespace chat2data
               request->connection_id(), request->file_id(), [&]
               {
                 CheckId(request->table_name(), 1024);
-                const auto schema = _business.GetTableStruct(DataScope(*request), request->table_name(), request->force_original());
+                const auto schema = _business.GetTableStruct(DataScope(*request), request->table_name(), request->force_original(), response->mutable_result());
                 Schema(schema, *response->mutable_result()->mutable_table_schema()); });
     }
 

@@ -15,11 +15,12 @@ type Props = {
   compact?: boolean
   onCreate: () => void
   onSend: (text: string) => void
+  onResendBlocked?: () => void
   onAttach?: () => void
 }
 
 // 三种对话共用消息、模型选择和输入区，上传入口由 Excel 页提供。
-export function AssistantChat({ assistant, kind, busy, compact = false, onCreate, onSend, onAttach }: Props) {
+export function AssistantChat({ assistant, kind, busy, compact = false, onCreate, onSend, onAttach, onResendBlocked }: Props) {
   const { chat, models, sessionId, creating, history, retryHistory } = assistant
   const Icon = kind === "excel" ? FileSpreadsheet : kind === "db" ? Database : MessageSquare
   const [transcriptOpen, setTranscriptOpen] = useState(false)
@@ -51,7 +52,7 @@ export function AssistantChat({ assistant, kind, busy, compact = false, onCreate
               </Button>
             )}
           </div>
-        ) : <MessageList key={sessionId} sessionId={sessionId} onResend={onSend} canConfirm={kind !== "plain"} busy={busy} messages={chat.messages} streaming={chat.streaming} onRetry={() => chat.retry(models.modelId, models.selected?.modelName)} />}
+        ) : <MessageList key={sessionId} sessionId={sessionId} onResend={onSend} onResendBlocked={onResendBlocked} canConfirm={kind !== "plain"} busy={busy} messages={chat.messages} streaming={chat.streaming} onRetry={() => chat.retry(models.modelId, models.selected?.modelName)} />}
       </div>
       {compact && (
         <Button

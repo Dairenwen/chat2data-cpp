@@ -37,13 +37,13 @@ export function ModelSelect({ models, loading, error, value, onChange, disabled 
               <Select.Item
                 key={model.modelConfigId}
                 value={model.modelConfigId}
-                className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-accent"
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-accent"
               >
                 <span className="min-w-0 flex-1">
                   <Select.ItemText>{model.modelName}</Select.ItemText>
                   {model.modelDesc && <span className="block text-xs text-muted-foreground">{model.modelDesc}</span>}
                 </span>
-                <Select.ItemIndicator><Check className="size-4" /></Select.ItemIndicator>
+                <Select.ItemIndicator className="inline-flex size-5 shrink-0 items-center justify-center"><Check className="block size-4" /></Select.ItemIndicator>
               </Select.Item>
             ))}
           </Select.Viewport>

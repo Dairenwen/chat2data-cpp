@@ -1,5 +1,7 @@
 # AI 子服务
 
+> 启动配置见 [ai.flags 模板](../../config/templates/ai.flags)。本地读取 `config/local/ai.flags`，Compose 只读挂载 `config/docker/ai.flags`。参数表以本地开发环境为例，容器注册地址与凭据按[部署指南](../../deploy/README.md)配置。
+
 AI 子服务负责模型目录、聊天会话、数据问答和结果邮件。Chat2Data 负责判断用户可以操作哪些资源，ModelBridge 负责调用模型及保存会话消息。
 
 ## 1. 结构设计
@@ -227,7 +229,7 @@ cp -n svc_aiService/ai-models.example.json ai-models.json
 ./build/svc_aiService/ai_service
 ```
 
-在项目根目录运行 `./start_services.sh` 可按顺序启动各服务。脚本优先使用项目根目录的 `ai-models.json`，单独启动 AI 时默认读取启动目录的同名文件。
+在项目根目录运行 `./start_services.sh` 可按顺序启动各服务。脚本通过 `--flagfile` 加载 ai.flags，由其中的 `--ai_model_config` 指向模型文件。
 
 ## 7. 测试
 

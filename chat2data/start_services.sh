@@ -21,6 +21,13 @@ if ! build_dir="$(cd -- "$build_dir" && pwd)"; then
     printf '构建目录不存在或无法访问，请先完成编译。\n' >&2
     exit 1
 fi
+config_dir="$project_dir/../config/local"
+for service in notify user excel db ai file gateway; do
+    if [[ ! -r "$config_dir/$service.flags" ]]; then
+        printf '缺少 %s.flags，请在仓库根目录运行 python3 scripts/configure.py --local 并填写配置。\n' "$service" >&2
+        exit 1
+    fi
+done
 started=0
 failed=0
 pids=()
@@ -62,11 +69,9 @@ start_service()
     # 子服务并发运行并共享终端输出，脚本在启动完成后统一等待。
     (
         cd -- "$build_dir/$module" || exit 1
-        # 模型配置放在项目根目录，持久化目录沿用服务自己的工作目录。
-        if [[ "$module" == svc_aiService && -f "$project_dir/ai-models.json" ]]; then
-            exec "./$binary" --ai_model_config="$project_dir/ai-models.json" </dev/null
-        fi
-        exec "./$binary" </dev/null
+        local service="${binary%_service}"
+        if [[ "$service" == excel_parse ]]; then service=excel; fi
+        exec "./$binary" "--flagfile=$config_dir/$service.flags" </dev/null
     ) &
     pid=$!
 

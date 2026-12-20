@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dbConnMgr.hpp"
+#include "dbService.pb.h"
 #include "dbExcel.hpp"
 #include "fileInfoEntity.hpp"
 #include "excelParseService.pb.h"
@@ -115,7 +116,7 @@ namespace chat2data
         /**
          * @brief 查询指定表的可见列、主键和索引。
          */
-        TableInfo GetTableStruct(const DBContext &context, const std::string &table, bool original);
+        TableInfo GetTableStruct(const DBContext &context, const std::string &table, bool original, chat2Data::GetTableStructResult *planning = nullptr);
         /**
          * @brief 按授权范围读取指定表的前若干行。
          * @param limit 采样行数，0 取默认值 5。

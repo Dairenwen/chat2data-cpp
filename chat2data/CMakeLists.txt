@@ -12,6 +12,11 @@ find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
 
 # 各模块在自己的构建目录中生成目标并注册测试，根 CTest 递归发现测试。
+if(BUILD_TESTING)
+    set(USER_TEST_FLAGS_ARG "--flagfile=${PROJECT_SOURCE_DIR}/../config/local/test-user.flags")
+    set(DB_TEST_FLAGS_ARG "--flagfile=${PROJECT_SOURCE_DIR}/../config/local/test-db.flags")
+endif()
+
 add_subdirectory(data)
 add_subdirectory(proto)
 add_subdirectory(common)

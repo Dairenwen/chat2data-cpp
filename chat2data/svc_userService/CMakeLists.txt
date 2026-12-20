@@ -81,12 +81,12 @@ int main(int argc, char **argv)
     set_target_properties(user_test_main PROPERTIES CXX_EXTENSIONS OFF)
     target_link_libraries(user_test_main PUBLIC user_test_support)
 
-    # 每份测试源文件生成独立程序，CTest 使用程序内的 gflags 容器连接配置。
+    # 测试进程和它启动的子服务共用独立的测试配置。
     function(add_user_service_test target source)
         add_executable(${target} "${USER_TEST_DIR}/${source}")
         set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
         target_link_libraries(${target} PRIVATE ${ARGN})
-        add_test(NAME ${target} COMMAND ${target})
+        add_test(NAME ${target} COMMAND ${target} "${USER_TEST_FLAGS_ARG}")
     endfunction()
 
     add_user_service_test(user_data_test userData_test.cpp
@@ -100,7 +100,7 @@ int main(int argc, char **argv)
     # 服务端集成测试启动实际的用户服务可执行文件。
     add_user_service_test(user_server_test userServer_test.cpp
         user_test_main user_business BreezeDep::brpc user_service_proto etcd-cpp-api)
-    target_compile_definitions(user_server_test PRIVATE USER_SERVICE_EXECUTABLE="$<TARGET_FILE:user_service>")
+    target_compile_definitions(user_server_test PRIVATE USER_TEST_FLAGS_ARG="${USER_TEST_FLAGS_ARG}" USER_SERVICE_EXECUTABLE="$<TARGET_FILE:user_service>")
     add_dependencies(user_server_test user_service)
     set_tests_properties(user_server_test PROPERTIES TIMEOUT 90)
 endif()

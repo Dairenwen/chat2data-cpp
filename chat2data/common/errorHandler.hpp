@@ -116,10 +116,28 @@ namespace chat2data
     // 根据错误码所属范围返回子服务名称；范围外返回“未知服务”。
     std::string getServiceName(ErrorCode error_code);
 
+    // 业务错误保留原错误码，附加说明只使用固定文案。
+    enum class ErrorDetail
+    {
+        ForeignKey,
+        Duplicate,
+        Required,
+        Check,
+        Parent,
+        Hidden,
+        MySQLForeign,
+        Sequence,
+        Permission,
+        Layout,
+        None
+    };
+    ErrorDetail knownDetail(const std::string &description);
+
     class Chat2DataException : public std::exception
     {
     public:
-        explicit Chat2DataException(ErrorCode error_code);
+        explicit Chat2DataException(ErrorCode error_code, ErrorDetail detail = ErrorDetail::None);
+        const std::string &Description() const noexcept { return _error_description; }
         const char *what() const noexcept override;
         ErrorCode Code() const noexcept;
 

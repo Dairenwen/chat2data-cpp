@@ -374,11 +374,47 @@ namespace chat2data
         return {target.Visible(), std::move(rows), count, pages, page, size};
     }
 
-    TableInfo DBBusiness::GetTableStruct(const DBContext &context, const std::string &table, bool original)
+    TableInfo DBBusiness::GetTableStruct(const DBContext &context, const std::string &table, bool original, chat2Data::GetTableStructResult *planning)
     {
         Access access(*this, context, true);
         const DBDeadline timer(_limits.execution_timeout);
-        auto schema = ReadTarget(access, table, original).Visible();
+        const auto target = ReadTarget(access, table, original);
+        auto schema = target.Visible();
+        if (planning && access.connection->type == DBType::SQLITE)
+        {
+            auto &db = target.database;
+            const auto count = db.executeQuery("SELECT COUNT(*) FROM " + db.quoteIdentifier(target.actual));
+            DBDeadline::Check(count, ErrorCode::DB_QUERY_FAILED);
+            planning->set_row_count(DBQueryUtils::ReadCount(count.rows.at(0).at(0)));
+            // 外键指向原件的父表。只读取普通表的单列整数主键，不拼接未引用的标识符。
+            const auto refs = db.executeQuery(R"(SELECT "from","table","to" FROM pragma_foreign_key_list(?, 'main')
+                GROUP BY id HAVING COUNT(*)=1 LIMIT 16)", {schema.name});
+            DBDeadline::Check(refs, ErrorCode::DB_QUERY_FAILED);
+            for (const auto &ref : refs.rows)
+            {
+                const auto &parent = std::get<std::string>(ref[1]);
+                if (IsInternalTable(parent))
+                    continue;
+                const auto pk = db.executeQuery(R"(SELECT name, type FROM pragma_table_xinfo(?, 'main') WHERE pk>0
+                    AND EXISTS (SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name=? COLLATE NOCASE))", {parent, parent});
+                if (!pk || pk.rows.size() != 1 || Utils::ToAsciiLower(std::get<std::string>(pk.rows[0][1])) != "integer")
+                    continue;
+                const auto &key = std::get<std::string>(pk.rows[0][0]);
+                if (const auto *to = std::get_if<std::string>(&ref[2]); to && Utils::ToAsciiLower(*to) != Utils::ToAsciiLower(key))
+                    continue;
+                const auto ids = db.executeQuery("SELECT " + db.quoteIdentifier(key) + " FROM main." + db.quoteIdentifier(parent) + " LIMIT 101");
+                if (!ids || !std::all_of(ids.rows.begin(), ids.rows.end(), [](const auto &row) { return std::holds_alternative<std::int64_t>(row[0]); }))
+                    continue;
+                auto *field = planning->add_references();
+                field->set_column(std::get<std::string>(ref[0]));
+                field->set_parent_table(parent);
+                field->set_parent_column(key);
+                field->set_complete(ids.rows.size() <= 100);
+                for (const auto &row : ids.rows)
+                    if (field->keys_size() < 100)
+                        field->add_keys(std::get<std::int64_t>(row[0]));
+            }
+        }
         timer.Check();
         return schema;
     }

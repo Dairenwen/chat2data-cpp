@@ -12,16 +12,16 @@
 #include <gtest/gtest.h>
 #include <utility>
 
-DEFINE_string(smtp_username, "3484725023@qq.com", "真实 SMTP 测试的 QQ 邮箱账号");
-DEFINE_string(smtp_password, "lshcqpcfdmilchjj", "真实 SMTP 测试的客户端授权码");
-DEFINE_string(smtp_recipient, "1962478161@qq.com", "真实 SMTP 测试的收件人，留空时使用测试默认地址");
+DEFINE_string(smtp_username, "", "真实 SMTP 测试的 QQ 邮箱账号");
+DEFINE_string(smtp_password, "", "真实 SMTP 测试的客户端授权码");
+DEFINE_string(smtp_recipient, "", "真实 SMTP 测试的收件人，留空时发给自己");
 
 namespace
 {
     using namespace chat2data;
     using notify_test::DecodePart;
     using notify_test::LocalSmtpReceiver;
-    constexpr char kRecipient[] = "1962478161@qq.com";
+    constexpr char kRecipient[] = "recipient@example.com";
 
     // 两类测试共用实际的通知 RPC 实现和 BreezeCode 队列。
     class NotifyRpcTest : public testing::Test
@@ -111,7 +111,7 @@ namespace
 
         std::string Recipient() const
         {
-            return FLAGS_smtp_recipient.empty() ? kRecipient : FLAGS_smtp_recipient;
+            return FLAGS_smtp_recipient.empty() ? FLAGS_smtp_username : FLAGS_smtp_recipient;
         }
     };
 

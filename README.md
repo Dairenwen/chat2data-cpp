@@ -1,343 +1,142 @@
-# 项目运行环境
+<p align="center">
+  <img src="chat2data/docs/screenshots/logo.svg" width="92" height="92" alt="Chat2Data">
+</p>
+<h1 align="center">Chat2Data</h1>
+<p align="center">用自然语言探索 Excel、SQLite 和 MySQL，在工作副本上验证修改。</p>
+<p align="center">
+  <a href="chat2data/CMakeLists.txt"><img alt="C++17" src="https://img.shields.io/badge/C%2B%2B-17-175e98"></a>
+  <a href="chat2data/wwwroot/package.json"><img alt="React + TypeScript" src="https://img.shields.io/badge/React-TypeScript-3178c6"></a>
+  <a href="deploy/README.md"><img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-16765e"></a>
+  <a href="LICENSE"><img alt="GPL v3" src="https://img.shields.io/badge/license-GPLv3-53565a"></a>
+</p>
+<p align="center">
+  <a href="#功能一览">功能一览</a> · <a href="#快速开始">快速开始</a> · <a href="RELEASE.md">版本说明</a> · <a href="deploy/README.md">部署指南</a> ·
+  <a href="chat2data/docs/项目设计.md">架构设计</a> · <a href="chat2data/docs/接口设计.md">接口文档</a> ·
+  <a href="https://github.com/Dairenwen/chat2data-cpp/issues">反馈问题</a>
+</p>
 
-A C++ microservices project for AI-powered Excel and database querying using natural language, with Docker-based development and deployment.
+## 介绍
 
-## 1. 安装环境
+Chat2Data 是一款可自行部署的中文数据分析助手。把工作簿放在对话旁边，先核对数据，再用自然语言提问。模型负责理解问题、生成结构化计划和解释结果，数据库服务负责校验、查询和写入工作副本。
 
-### 1. 环境定位
+例如，上传一份包含「地区、商品、数量、单价」的销售明细后，可以连续提问：
 
-本项目使用 Docker Compose 管理 C++ 开发环境及依赖的中间件，统一编译环境、服务访问地址和端口映射。
+1. “检查这份表有哪些列，哪些单价为空？”
+2. “按地区统计销售额。销售额按数量乘单价计算，按金额降序画柱状图。”
+3. “只把华东地区的单价上调 5%，保留两位小数。先给我看修改计划。”
+4. 核对条件和计算方式后点击确认，再问“按同一口径重新统计，告诉我变化最大的地区”。
 
-业务代码由 `chat2data-cpp` 仓库维护，在开发容器内完成编译、调试和运行。基础开发组合包含六个容器：
+这组问题需要真实列名和可计算的数据。多级表头、合并单元格或自由文本可能需要补充说明。
 
-- C++ 开发容器；
-- MySQL；
-- Redis；
-- ETCD；
-- FastDFS Tracker；
-- FastDFS Storage。
+## 功能一览
 
-环境还提供 RabbitMQ、Elasticsearch 和 Kibana，可按实际开发需求启动。属于**开发环境与基础设施脚手架**。它为项目开发提供基础条件，业务模块、接口和数据库结构由项目自行实现。
+| 工作区          | 能做什么                                                                              |
+| --------------- | ------------------------------------------------------------------------------------- |
+| 普通对话        | 多轮问答、流式输出、同一会话切换模型。支持复制、评价、重新发送和失败重试              |
+| 智能 Excel 助手 | 上传或复用工作簿，切换工作表、分页预览、核对列名，用自然语言统计、筛选和计算          |
+| 智能 DB 助手    | 连接 MySQL 或上传 SQLite 数据库，选择表，查看原表与备份表、总行数、分页结果和修改状态 |
+| 结果分析        | 查看各轮分析记录，同一轮可显示多张图，按指标切换表格、柱状图和饼图                    |
+| 我的文件        | 按文件名搜索、按类型筛选、查看详情、预览、下载原件和删除文件                          |
+| 历史会话        | 找回对话、模型和分析结果，管理最近会话、置顶、上移、下移和删除                        |
+| 个人中心        | 昵称首字头像、邮箱、在线状态、文件管理、提问活动热力图、主题和字体设置                |
 
-### 2. 容器构成与端口
+### 对话、编辑与阅读
 
-| Compose 服务名        | 容器名称                  | 职责                         | Ubuntu 端口 → 容器端口                      |
-| --------------------- | ------------------------- | ---------------------------- | -------------------------------------------- |
-| `dev-environment`   | `dev-env-service`       | C++ 编译、调试及业务进程运行 | `2222 → 22`；`9000–9009 → 9000–9009` |
-| `dev-mysql`         | `mysql-service`         | 关系型数据存储               | `3308 → 3306`                             |
-| `dev-redis`         | `redis-service`         | 缓存、会话等临时数据管理     | `6380 → 6379`                             |
-| `dev-etcd`          | `etcd-service`          | 服务注册与发现               | `2379 → 2379`；`2380 → 2380`           |
-| `dev-tracker`       | `fdfs-tracker-service`  | FastDFS 存储节点管理与定位   | `22122 → 22122`                           |
-| `dev-storage`       | `fdfs-storage-service`  | FastDFS 文件存储             | `23000 → 23000`                           |
-| `dev-rabbitmq`      | `rabbitmq-service`      | 消息队列；管理界面           | `5672 → 5672`；`15672 → 15672`         |
-| `dev-elasticsearch` | `elasticsearch-service` | 搜索与索引；节点通信         | `9200 → 9200`；`9300 → 9300`           |
-| `dev-kibana`        | `kibana-service`        | Elasticsearch 可视化管理     | `5601 → 5601`                             |
+- 输入框原位渲染 Markdown，支持列表、公式、表格和图表。可将带表头的规则单元格区域从电子表格粘贴为表格。
+- 回答支持标题、引用、任务列表、行内代码、语法高亮、数学公式和 Mermaid 图。表格可复制、放大，Mermaid 可复制源码或下载 SVG。
+- 对话支持定位历史问题、返回底部、拖动分栏、折叠侧栏和展开预览。可选择浅色、深色或跟随系统，调整字体和字号。
+- 可用密码或邮箱验证码登录。配置 SMTP 后，能请求把最近一次分析结果发送到当前账号邮箱。
+- 提问活动支持按年切换每日、每周与累计视图，展示累计提问、单日峰值、活跃天数和连续天数。
 
-补充说明：
+### 数据源与工作副本
 
-- Ubuntu 的 SSH 端口 `22` 属于虚拟机自身，不是 Docker 端口映射。
-- `2222` 映射到开发容器的 SSH 服务，其登录配置与 Ubuntu SSH 独立。
-- `9000–9009` 是开发容器中的预留业务端口。端口映射不会自动启动业务程序，具体用途由项目后续规划。
-- ETCD 的 `2379` 用于客户端访问，`2380` 用于节点间通信；单节点开发主要使用 `2379`。
+| 数据源 | 接入方式                                     | 使用边界                                                                        |
+| ------ | -------------------------------------------- | ------------------------------------------------------------------------------- |
+| Excel  | 上传 `.xlsx`，支持多工作表                 | 单文件不超过 10 MiB。预览显示原工作表，分析修改作用于会话工作副本               |
+| SQLite | 上传或选择已有 `.db` 文件                  | 单文件不超过 10 MiB。连接占用时先断开再删除                                     |
+| MySQL  | 提供主机、端口、数据库、用户名、密码和字符集 | DB 容器必须能够访问目标库。查询需要读取权限，写入工作副本还需要创建临时表的权限 |
 
-Compose 命令使用**服务名**，例如 `dev-mysql`；`docker exec` 使用**容器名称**，例如 `mysql-service`。
+- **先看计划再修改**。读取可以直接执行。新增、更新、删除需要用户确认。写入只影响工作副本，下载原件不会包含这些临时改动。
+- **会话和数据源对应**。前端在更换文件或数据库时新建会话。同一数据库内可以切换表，同一工作簿内可以切换工作表。
+- **重连有边界**。原浏览器有可用连接信息时最多自动尝试三次。MySQL 密码不持久化，需要密码时重新输入。数据库连接断开或空闲回收后，原临时副本不会随历史对话恢复。
+- **结果可以核对**。数据库预览默认每页 50 行，可调整为 1 至 100 行并直接跳页。分析查询默认最多返回 1,000 行，单次写入默认最多影响 10,000 行，实际还受执行时限和响应大小限制。
 
-### 3. 网络
+### 查询与图表
 
-所有容器连接到同一个 Docker 网络：
+| 能力     | 支持范围                                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------------------------ |
+| 查询     | 当前单表的列选择、条件过滤、分组、排序以及 COUNT、SUM、AVG、MIN、MAX                                         |
+| 过滤     | 比较、LIKE、IN、BETWEEN、空值判断，多个条件按 AND 组合                                                       |
+| 写入     | 单行或批量新增、带条件的更新和删除。支持将试算结果与原值一起查询                                             |
+| 表达式   | 加减乘除、取余、round、abs、coalesce、lower、upper、length、trim、substr、concat                             |
+| 约束提示 | 根据可用元数据检查主键、必填列和关联编号。SQLite 支持部分单列整数外键预检查，最终以数据库校验为准            |
+| 可视化   | 合并后端结构化图表与前端从回答表格、图表代码中提取的结果，去重并过滤合计行。饼图要求数值非负且至少一项大于零 |
 
-```text
-Compose 网络标识：dev-network
-实际网络名称：dev-environment_dev-network
-网络驱动：bridge
-```
+新回复产生可用图表时，数据工作区会打开结果分析。希望提高出图成功率，可以明确类别、指标和图形，例如“按商品汇总销量，用柱状图按销量降序展示”。只有文字结论或缺少可识别数值列时，可能没有图表。
 
-同一网络中的容器通过服务名和容器内部端口通信，避免依赖可能变化的容器 IP。[Docker Compose 网络说明](https://docs.docker.com/compose/how-tos/networking/)
+当前不支持跨表 JOIN、子查询、UNION、窗口函数、任意 SQL、建表或删表指令。文件入口支持上述两种文件，暂不支持通用图片、PDF、CSV 和旧版 `.xls` 作为对话附件。
 
-基础开发组合的通信关系如下：
+### 模型与架构
 
-```mermaid
-flowchart LR
-    subgraph N["dev-environment_dev-network · bridge"]
-        Dev["dev-environment<br/>"]
-        MySQL["dev-mysql"]
-        Redis["dev-redis"]
-        ETCD["dev-etcd"]
-        Tracker["dev-tracker"]
-        Storage["dev-storage"]
+通过 ModelBridge 接入 Ollama、OpenAI 兼容接口和 Gemini。模型目录由服务端配置，可为不同模型指定显示名、服务地址和超时时间。项目不内置模型权重或商业 API 额度。
 
-        Dev -->|"3306"| MySQL
-        Dev -->|"6379"| Redis
-        Dev -->|"2379"| ETCD
-        Dev -->|"22122：获取存储节点"| Tracker
-        Dev -->|"23000：文件传输"| Storage
-        Storage -->|"注册与心跳"| Tracker
-    end
-```
+前端使用 React、TypeScript 和 Vite。C++17 后端通过 HTTP 和 SSE 提供请求与流式回复，内部使用 brpc、Protobuf 和 etcd。MySQL 保存业务元数据，Redis 提供缓存，FastDFS 保存上传原件。七个业务服务共用一个镜像，分别启动和维护。
 
-### 4. 目录
+> 问题、表结构、样本和查询结果可能发送给模型提供商。处理真实数据前请确认授权，重要结论应与原始数据交叉核对。
 
-环境仓库的主要目录如下：
+<!-- 上传脱敏实拍图后，移除本段注释。可以只启用已添加的图片。
+## 运行截图
 
-```text
-bite-dev-environment/
-├── docker-compose.yml
-├── dockerfile
-├── dev-environment/
-│   └── workspace/
-│       └── chat2data-cpp/       # 自主开发的项目仓库
-├── mysql/
-│   ├── my.cnf
-│   └── sql.d/                   # 可选的首次初始化 SQL
-├── redis/
-│   └── redis.conf
-├── fastdfs/
-├── rabbitmq/
-├── elasticsearch/
-└── kibana/
-```
+### Excel 分析
+![Excel 工作表、分析对话和图表](chat2data/docs/screenshots/excel.png)
 
-主要挂载关系：
+### 数据库工作副本
+![数据库修改计划与原表、备份表对照](chat2data/docs/screenshots/database.png)
 
-| 宿主机路径，相对于环境仓库      | 容器内路径                      | 用途                 |
-| ------------------------------- | ------------------------------- | -------------------- |
-| `./dev-environment/workspace` | `/home/dev/workspace`         | 源码及构建文件共享   |
-| `./mysql/my.cnf`              | `/etc/my.cnf`                 | MySQL 配置           |
-| `./mysql/sql.d`               | `/docker-entrypoint-initdb.d` | MySQL 首次初始化脚本 |
-| `./redis/redis.conf`          | `/usr/local/etc/redis.conf`   | Redis 配置           |
-| `/etc/localtime`              | `/etc/localtime`，只读        | 时间配置同步         |
+### 普通对话
+![Markdown 表格和对话界面](chat2data/docs/screenshots/chat.png)
+-->
 
-源码采用绑定挂载。修改容器中的项目文件，会直接修改宿主机上的对应文件；构建产生的文件也会保存在映射目录中。[Docker 绑定挂载说明](https://docs.docker.com/engine/storage/bind-mounts/)
+## 快速开始
 
-MySQL 不要求预先存在项目建表 SQL。没有业务 SQL 时，可以先启动 MySQL，再随着开发进度创建数据库和表。
+**使用发布包**　从 [GitHub Releases](https://github.com/Dairenwen/chat2data-cpp/releases) 下载对应版本的业务镜像包及校验和，按[安装说明](RELEASE.md)加载。发布包需要单独拉取五个中间件容器使用的镜像。
 
-`sql.d` 中的初始化脚本仅在首次初始化空数据库数据目录时执行。数据库已经初始化后，新加入的脚本应手动导入或通过迁移工具执行。[MySQL 初始化说明](https://hub.docker.com/_/mysql#initializing-a-fresh-instance)
-
-**源码和配置文件的挂载，不等于中间件数据持久化。**当前 Compose 未显式声明 MySQL、Redis、ETCD、FastDFS 的持久化数据卷。镜像可能自带匿名卷，但正式保存业务数据前，应明确配置数据卷及备份方式。
-
-### 5. 使用方法
-
-以下 Compose 命令均在 Ubuntu 的环境仓库目录中执行：
+**从源码构建**　推荐 Linux x86-64、Docker Compose v2、Python 3.9+、Git、Bash 和 tar。前端使用仓库内已构建的 `dist`，修改前端后请先[重新构建](chat2data/README.md#编译前端)。
 
 ```bash
-# 将路径替换为实际环境仓库位置
-cd /path/to/bite-dev-environment
-
-# 检查配置语法；正常时没有输出
-docker compose -f docker-compose.yml config --quiet
+git clone https://github.com/Dairenwen/chat2data-cpp.git
+cd chat2data-cpp
+./scripts/prepare.sh
+python3 scripts/configure.py
 ```
 
-#### 5.1 启动完整开发环境
+填写 `config/docker/notify.flags` 中的 SMTP 账号和授权码。确认 `config/docker/ai-models.json` 中的 Ollama 模型可以访问，或改用自己的云端模型。私有配置仅保存在本机，具体字段见[部署指南](deploy/README.md)。
 
 ```bash
-# 准备 SQL 挂载目录，可以暂时为空
-mkdir -p mysql/sql.d
-
-# 创建并在后台启动全部 9 个环境容器，自动拉取缺失的镜像
-docker compose -f docker-compose.yml up -d
-
-# 查看全部容器，包括启动失败或已停止的容器
-docker compose -f docker-compose.yml ps -a
+python3 scripts/configure.py --check
+docker compose config -q
+docker compose build gateway
+docker compose up -d --no-build --wait
+docker compose ps
 ```
 
-完整启动时，`up -d` 后不指定服务名。成功后应看到 `dev-env-service`、`mysql-service`、`redis-service`、`etcd-service`、`fdfs-tracker-service`、`fdfs-storage-service`、`rabbitmq-service`、`elasticsearch-service` 和 `kibana-service` 共 9 个容器。首次启动需要下载多个镜像；容器已经运行时，部分服务还需要等待初始化或健康检查完成。[Docker Compose 启动说明](https://docs.docker.com/reference/cli/docker/compose/up/)
+打开 [http://127.0.0.1:9000](http://127.0.0.1:9000) 注册账号。默认只在宿主机回环地址开放网关。远程部署请先使用 SSH 隧道，公网访问须配置 HTTPS、访问控制和出站网络限制。
 
-如果执行 `up -d dev-environment`，只会启动开发容器及其声明的依赖。当前开发容器没有声明其他服务为依赖，因此不会自动启动其余 8 个容器。
+## 文档
 
-这份 Compose 管理的是开发环境及中间件。业务网关（例如 `gateway-service`）、AI 等业务服务需要由项目另行编译和启动，不包含在上述 9 个环境容器中。
+- [部署、升级、备份与故障排查](deploy/README.md)
+- [源码结构、构建与测试](chat2data/README.md)
+- [项目设计](chat2data/docs/项目设计.md) · [数据库设计](chat2data/docs/数据库设计.md) · [接口设计](chat2data/docs/接口设计.md)
+- [AI 子服务](chat2data/docs/AI子服务.md) · [数据库子服务](chat2data/docs/数据库子服务.md) · [文件子服务](chat2data/docs/文件子服务.md)
 
-进入开发容器及项目目录：
+## 问题反馈
 
-```bash
-docker exec -it --user dev --workdir /home/dev/workspace/chat2data-cpp dev-env-service bash
-```
+请在 [Issues](https://github.com/Dairenwen/chat2data-cpp/issues) 中提供版本、运行架构、复现步骤、预期行为和脱敏后的错误码。请勿上传真实数据、会话令牌、完整请求地址或密钥。
 
-在容器内检查开发工具：
+## 参与贡献
 
-```bash
-pwd
-g++ --version
-cmake --version
-protoc --version
-```
+欢迎提交修复和改进。请说明改动影响的服务、验证命令和测试结果。涉及页面的改动请附脱敏截图，涉及接口的改动请同步更新协议和文档。
 
-输入 `exit` 返回 Ubuntu 终端。退出终端不会停止容器。
+## 许可证
 
-#### 5.2 启动基础中间件
-
-在 Ubuntu 的环境仓库目录中执行：
-
-```bash
-# 准备 SQL 挂载目录，可以暂时为空
-mkdir -p mysql/sql.d
-
-docker compose -f docker-compose.yml up -d dev-mysql dev-redis dev-etcd dev-tracker dev-storage
-```
-
-需要扩展中间件时再启动：
-
-```bash
-docker compose -f docker-compose.yml up -d dev-rabbitmq dev-elasticsearch dev-kibana
-```
-
-#### 5.3 查看状态与日志
-
-```bash
-docker compose -f docker-compose.yml ps
-
-docker compose -f docker-compose.yml logs --tail 100 dev-mysql
-
-docker compose -f docker-compose.yml logs -f --tail 100 dev-environment
-```
-
-跟踪日志时，按 `Ctrl+C` 结束查看，不会停止后台容器。
-
-#### 5.4 验证中间件连接
-
-MySQL：
-
-```bash
-docker exec -it mysql-service mysql -uroot -p
-```
-
-Redis：
-
-```bash
-docker exec -it redis-service redis-cli --askpass ping
-```
-
-ETCD：
-
-```bash
-docker exec etcd-service etcdctl --endpoints=http://127.0.0.1:2379 endpoint health
-```
-
-数据库密码通过交互输入，不写入 README 或命令参数。
-
-#### 5.5 停止、恢复与重启
-
-```bash
-# 停止开发容器
-docker compose -f docker-compose.yml stop dev-environment
-
-# 恢复已创建的开发容器
-docker compose -f docker-compose.yml start dev-environment
-
-# 重启指定中间件
-docker compose -f docker-compose.yml restart dev-mysql
-```
-
-修改 Compose 配置后，应重新执行对应服务的 `up -d`。单纯执行 `restart` 不会应用新增的环境变量等配置变更。[Docker 重启命令说明](https://docs.docker.com/reference/cli/docker/compose/restart/)
-
-## 2. 环境配置改动说明
-
-### 2.1 调整背景与检查结果
-
-本项目运行于 VMware 中的 Ubuntu 24.04 Server ARM64 虚拟机。原开发环境使用 AMD64 镜像，部分中间件在模拟运行时出现过异常退出和转储问题，因此采用混合架构方案：中间件尽量使用原生 ARM64 镜像，开发工具链与 FastDFS 保留原镜像。
-
-### 2.2 镜像与架构调整
-
-在原有 `docker-compose.yml` 中，仅修改以下六个服务的 `image` 和 `platform`，保留对应的软件版本。
-
-| Compose 服务          | 原镜像简称                | 当前镜像                                                  | 当前平台        |
-| --------------------- | ------------------------- | --------------------------------------------------------- | --------------- |
-| `dev-mysql`         | `mysql-dev:1.0`         | `mysql:8.0.40`                                          | `linux/arm64` |
-| `dev-redis`         | `redis-dev:1.0`         | `redis:7.4.1`                                           | `linux/arm64` |
-| `dev-rabbitmq`      | `rabbitmq-dev:1.0`      | `rabbitmq:4.0.3-management`                             | `linux/arm64` |
-| `dev-etcd`          | `etcd-dev:1.0`          | `gcr.io/etcd-development/etcd:v3.5.12`                  | `linux/arm64` |
-| `dev-elasticsearch` | `elasticsearch-dev:1.0` | `docker.elastic.co/elasticsearch/elasticsearch:7.17.18` | `linux/arm64` |
-| `dev-kibana`        | `kibana-dev:1.0`        | `docker.elastic.co/kibana/kibana:7.17.18`               | `linux/arm64` |
-
-原镜像均来自阿里云镜像仓库。
-
-以下三个容器继续使用原 AMD64 镜像，通过 QEMU/binfmt 模拟支持运行：
-
-- `dev-env-service`：保留原开发工具链、预装依赖和开发环境。
-- `fdfs-tracker-service`：保留原 FastDFS tracker。
-- `fdfs-storage-service`：保留原 FastDFS storage。
-
-两个 FastDFS 容器共用同一个 `fastdfs-dev:1.0` 镜像。因此，当前九个容器使用八种运行镜像；`tonistiigi/binfmt` 是注册模拟支持的辅助镜像，不作为常驻业务容器运行。
-
-### 2.3 当前容器结构与端口关系
-
-所有容器仍连接到同一个 Docker bridge 网络：
-
-```text
-网络名称：dev-environment_dev-network
-网络网段：172.18.0.0/16
-网络网关：172.18.0.1
-```
-
-| Compose 服务 / 容器名称                           | 用途                                | 架构           | Ubuntu 宿主机端口 → 容器端口                |
-| ------------------------------------------------- | ----------------------------------- | -------------- | -------------------------------------------- |
-| `dev-environment` / `dev-env-service`         | C++ 源码开发、编译、调试及 SSH 登录 | AMD64 模拟运行 | `2222 → 22`；`9000–9009 → 9000–9009` |
-| `dev-mysql` / `mysql-service`                 | 关系型数据存储                      | ARM64          | `3308 → 3306`                             |
-| `dev-redis` / `redis-service`                 | 缓存及临时状态存储                  | ARM64          | `6380 → 6379`                             |
-| `dev-rabbitmq` / `rabbitmq-service`           | 消息队列及管理界面                  | ARM64          | `5672 → 5672`；`15672 → 15672`         |
-| `dev-etcd` / `etcd-service`                   | 服务注册、发现及配置存储            | ARM64          | `2379 → 2379`；`2380 → 2380`           |
-| `dev-elasticsearch` / `elasticsearch-service` | 检索、索引及 IK 中文分词            | ARM64          | `9200 → 9200`；`9300 → 9300`           |
-| `dev-kibana` / `kibana-service`               | Elasticsearch 可视化管理            | ARM64          | `5601 → 5601`                             |
-| `dev-tracker` / `fdfs-tracker-service`        | FastDFS 存储节点管理与调度          | AMD64 模拟运行 | `22122 → 22122`                           |
-| `dev-storage` / `fdfs-storage-service`        | FastDFS 文件存储                    | AMD64 模拟运行 | `23000 → 23000`                           |
-
-容器之间通过 **Compose 服务名和容器端口**访问，例如：
-
-```text
-MySQL：dev-mysql:3306
-Redis：dev-redis:6379
-RabbitMQ：dev-rabbitmq:5672
-etcd：dev-etcd:2379
-Elasticsearch：http://dev-elasticsearch:9200
-FastDFS tracker：dev-tracker:22122
-```
-
-从 Mac 或 Ubuntu 宿主机访问 MySQL、Redis 时，使用发布端口 `3308`、`6380`。
-
-原依赖关系保持不变：Kibana 依赖 Elasticsearch 健康检查通过；FastDFS storage 依赖 tracker 启动。
-
-### 2.4 配置保留与数据迁移
-
-环境目录仍为：
-
-```text
-/home/drw/workspace/bite-dev-environment
-```
-
-继续使用原有 `docker-compose.yml`，没有新增第二份 Compose 配置。除六个服务的镜像及平台字段外，服务名、容器名、端口、环境变量、密码、挂载、权限、重启策略、健康检查及依赖关系均沿用原配置。
-
-开发代码挂载保持为：
-
-```text
-宿主机：
-/home/drw/workspace/bite-dev-environment/dev-environment/workspace
-
-开发容器：
-/home/dev/workspace
-```
-
-数据处理方式如下：
-
-| 组件              | 本次处理方式                                                           |
-| ----------------- | ---------------------------------------------------------------------- |
-| MySQL             | 沿用原 `/var/lib/mysql` 匿名数据卷及配置挂载                         |
-| Redis             | 沿用原 `/data` 匿名数据卷及 `redis.conf`                           |
-| RabbitMQ          | 沿用原数据卷，并导出、导入用户、权限等定义；迁移时已确认没有队列和消息 |
-| etcd              | 停止旧容器后，将原数据转移至新容器的 `/var/lib/etcd`                 |
-| Elasticsearch     | 停止旧容器后，将原数据转移至新容器的数据目录，保留配置和 IK 插件挂载   |
-| 开发容器、FastDFS | 保留原容器，未进行替换                                                 |
-
-### 2.5 使用方式
-
-进入开发容器：
-
-```bash
-docker exec -it --user dev dev-env-service bash
-cd /home/dev/workspace/chat2data-cpp
-```
-
-在 Ubuntu 宿主机查看环境状态：
-
-```bash
-cd /home/drw/workspace/bite-dev-environment
-docker compose ps -a
-```
+[GNU General Public License v3.0](LICENSE)

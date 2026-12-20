@@ -185,7 +185,7 @@ namespace gateway_user_test
         void StartUser(ServiceProcess &user, int port)
         {
             INF("启动用户服务，RPC 端口 {}", port);
-            ASSERT_TRUE(user.Start({USER_SERVICE_EXECUTABLE, "--user_port=" + std::to_string(port),
+            ASSERT_TRUE(user.Start({USER_SERVICE_EXECUTABLE, USER_TEST_FLAGS_ARG, "--user_port=" + std::to_string(port),
                                     "--user_address=127.0.0.1:" + std::to_string(port),
                                     "--user_service=" + ServiceName(), "--watch_service=" + NotificationName(),
                                     std::string("--etcd_address=") + kEtcdAddress, "--mysql_database=" + _schema}));

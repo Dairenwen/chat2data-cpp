@@ -54,7 +54,7 @@ if(BUILD_TESTING)
     target_compile_definitions(db_service_test PRIVATE DB_FILE_SCHEMA="${PROJECT_SOURCE_DIR}/data/sql/create_file_tables.sql")
     target_link_libraries(db_service_test PRIVATE db_service_rpc chat2data_common SQLite::SQLite3 gflags GTest::GTest)
     add_test(NAME db_service_sqlite COMMAND db_service_test --gtest_filter=DBSQLite.*)
-    add_test(NAME db_service_mysql COMMAND db_service_test --gtest_filter=DBMySQL.*)
+    add_test(NAME db_service_mysql COMMAND db_service_test --gtest_filter=DBMySQL.* "${DB_TEST_FLAGS_ARG}")
     set_tests_properties(db_service_sqlite db_service_mysql PROPERTIES TIMEOUT 60)
 
     add_executable(db_driver_test "${PROJECT_SOURCE_DIR}/tests/svc_dbService/databaseDriver_test.cpp")

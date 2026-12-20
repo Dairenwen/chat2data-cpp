@@ -107,7 +107,9 @@ try {
   files.add(connected.request().postDataJSON().database.SQLite.fileId)
   connectionId = (await connected.json()).result.connectionId
   await main.getByText('文具', { exact: true }).waitFor()
-  const dbChat = await create()
+  const dbChat = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('open')
+  assert.ok(dbChat)
+  sessions.add(dbChat)
   await ask('按 category 分组计算 qty 总和，别名 total，生成柱状图并回答具体数值。')
   await main.getByRole('tab', { name: '结果分析' }).click()
   await main.locator('figure .recharts-bar').waitFor()

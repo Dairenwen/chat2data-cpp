@@ -10,7 +10,7 @@ DEFINE_string(db_mysql_host, "dev-mysql", "MySQL 服务器地址");
 DEFINE_uint32(db_mysql_port, 3306, "MySQL 服务器端口");
 DEFINE_string(db_mysql_database, "chat2data", "MySQL 数据库名");
 DEFINE_string(db_mysql_user, "root", "MySQL 登录账号");
-DEFINE_string(db_mysql_password, "123456", "MySQL 登录密码");
+DEFINE_string(db_mysql_password, "", "MySQL 登录密码");
 DEFINE_string(db_mysql_charset, "utf8mb4", "MySQL 连接字符集");
 DEFINE_uint32(db_mysql_connect_timeout_seconds, 5, "MySQL 建连超时秒数");
 DEFINE_uint32(db_mysql_read_timeout_seconds, 30, "MySQL 读取超时秒数");

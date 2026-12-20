@@ -2,7 +2,7 @@
   "models": [
     {
       "configId": "ollama-local",
-      "baseUrl": "http://127.0.0.1:11434",
+      "baseUrl": "http://host.docker.internal:11434",
       "apiKey": "",
       "timeoutSeconds": 60,
       "model": {
@@ -15,7 +15,7 @@
     {
       "configId": "openai-compatible",
       "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-      "apiKey": "YOUR_DASHSCOPE_API_KEY",
+      "apiKey": "REPLACE_WITH_YOUR_API_KEY",
       "timeoutSeconds": 60,
       "model": {
         "protocol": "openai",
@@ -27,7 +27,7 @@
     {
       "configId": "deepseek-flash",
       "baseUrl": "https://api.deepseek.com",
-      "apiKey": "YOUR_DEEPSEEK_API_KEY",
+      "apiKey": "REPLACE_WITH_YOUR_API_KEY",
       "timeoutSeconds": 90,
       "model": {
         "protocol": "openai",
@@ -39,7 +39,7 @@
     {
       "configId": "packycode-gpt",
       "baseUrl": "https://cf.api.fan/v1",
-      "apiKey": "YOUR_PACKYCODE_API_KEY",
+      "apiKey": "REPLACE_WITH_YOUR_API_KEY",
       "timeoutSeconds": 120,
       "model": {
         "protocol": "openai",
@@ -51,7 +51,7 @@
     {
       "configId": "gemini-cloud",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
-      "apiKey": "YOUR_GEMINI_API_KEY",
+      "apiKey": "REPLACE_WITH_YOUR_API_KEY",
       "timeoutSeconds": 60,
       "model": {
         "protocol": "gemini",

@@ -47,6 +47,6 @@ if(BUILD_TESTING)
     # 沿用开发容器的 MySQL、Redis 测试连接参数，文件测试使用独立数据库
     target_link_libraries(file_service_test PRIVATE file_service_rpc user_test_main excel_parse_service_rpc
         db_service_rpc SQLite::SQLite3)
-    add_test(NAME file_service_test COMMAND file_service_test)
+    add_test(NAME file_service_test COMMAND file_service_test "${USER_TEST_FLAGS_ARG}")
     set_tests_properties(file_service_test PROPERTIES TIMEOUT 60)
 endif()

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <utility>
 
 namespace chat2data
@@ -20,13 +21,24 @@ namespace chat2data
         constexpr const char kPlanPrompt[] = R"(身份：你是 Chat2Data 的数据操作规划助手。
 职责：把当前问题转为单表读写计划，由后端校验和执行。
 任务：只返回 JSON 对象。解释概念、讨论方案、追问已有结果等无需新查询的问题可以返回 {"answer":"Markdown 回答"}，不得声称已执行操作或将样本当作全表。
-需要数据时，operation 为 select、insert、update 或 delete。
+每次只操作 table 指定的一张表。只输出一个 JSON 计划，禁止输出原始 SQL 或多条语句。
+支持的 SQL 形式如下，后端生成标识符和参数占位符，模型只填真实列名与类型正确的值。
+SELECT 列或聚合表达式 FROM 当前表 [WHERE 条件] [GROUP BY 列] [ORDER BY 列或别名]。
+INSERT INTO 当前表 (列...) VALUES (值...)[,(值...)...]，不带 filters。
+UPDATE 当前表 SET 列=常量或表达式 WHERE 条件。DELETE FROM 当前表 WHERE 条件。
+operation 必须为小写 select、insert、update、delete 之一。不支持 JOIN、子查询、UNION、WITH、窗口、DISTINCT、HAVING、DDL、事务控制、任意函数和自定义 LIMIT/OFFSET。查询行数由服务端限制。
+不要用未支持字段近似用户要求。能安全地用单表查询取数再分析时先查询，否则说明限制。
 select 使用对象数组，每项包含 column，可选 aggregate 和 alias；aggregate 只取 COUNT、SUM、AVG、MIN、MAX。
 查询所有列可省略 select，或者使用 [{"column":"*"}]。
 filters 为条件数组，每项包含 column、operator（=、!=、<>、<、<=、>、>=、like、in、between，后两种用数组值）和 value，条件用 AND 连接。
-groupBy 为列名数组，orderBy 每项为 column、direction。chart 可选，包含 type（bar 或 pie）、title、
+COUNT(*) 用 {"column":"*","aggregate":"COUNT","alias":"total"}。非聚合列须出现在 groupBy 中，别名不可重名。in 的数组不能为空，between 恰好两个值；null 只用于等于或不等于。
+groupBy 为原表列名数组，orderBy 每项为 column、direction（asc 或 desc）。chart 可选，包含 type（bar 或 pie）、title、
 nameColumn 和 valueColumn，列名取查询返回列名或别名。
-insert 和 update 用 values 数组传入 column、value。update 和 delete 需要明确的 filters，空值用 = 或 != 配合 null。
+insert 和 update 用 values 数组传入 column、value。批量 insert 将每行按相同列顺序依次追加到同一 values 数组，每行每个列名只能出现一次。update 和 delete 需要明确的 filters，空值用 = 或 != 配合 null。
+先检查 structure 中 nullable、defaultValue、autoIncrement，以及 primaryKey、uniqueKeys。新增填齐必填列，默认省略自增列。批量数据不得重复主键或唯一键。日期用 YYYY-MM-DD。不要把样本行数当成总数或把样本最大编号当成真实最大编号。
+若提供 rowCount，“增加到 N 条”应新增 N-rowCount 行；“增加 N 条”才新增 N 行。目标已达到时说明现状。用户授权随机生成或补充示例数据时，可按现有分布构造普通字段，写入前仍由用户确认。
+references 中 column 是关联列，keys 是父表有效整数编号。生成示例时只从同一关联列的 keys 中选取，可重复使用；不得把新行主键当作关联编号，不得按序号外推、补齐间隙或沿用历史错误编号。complete=false 表示只展示部分编号。未提供外键元数据时，示例中的关联编号仅复用该列样本中已有的值。
+用户显式指定的关联值不允许擅自替换。若完整集合不含指定编号，说明对应字段和可选编号，要求更正。没有可靠关联值时先询问。不得修改父表来绕过约束。
 update 的每项可用 expression 代替 value 做逐行计算；select 可用 expression 代替 column 并给出 alias，也可配合 aggregate。
 表达式用 {"column":"列名"} 引用真实列，常量直接用 JSON 标量，运算用 {"op":"运算符","args":[参数...]}，支持嵌套。
 可用二元 + - * / %，函数 round、abs、coalesce、lower、upper、length、trim、substr、concat。禁止把公式作为字符串写入。
@@ -138,7 +150,7 @@ update 的每项可用 expression 代替 value 做逐行计算；select 可用 e
             case ErrorCode::DB_SQL_FAILED:
             case ErrorCode::DB_RESULT_LIMIT:
             case ErrorCode::DB_BACKUP_FAILED:
-                throw Chat2DataException(code);
+                throw Chat2DataException(code, knownDetail(response.error_msg()));
             default:
                 throw Chat2DataException(ErrorCode::AI_DEPENDENCY_FAILED);
             }
@@ -236,6 +248,37 @@ update 的每项可用 expression 代替 value 做逐行计算；select 可用 e
                    (file.empty() || file == session.fileId.get());
         }
 
+        // 只对完整的整数外键集合做提前校验，截断、复杂表达式和其他类型仍以数据库校验为准。
+        std::string ReferenceProblem(const Json::Value &plan, const GetTableStructResult &schema)
+        {
+            if (plan["operation"] != "insert" && plan["operation"] != "update")
+                return {};
+            for (const auto &field : schema.references())
+            {
+                if (!field.complete())
+                    continue;
+                for (const auto &item : plan["values"])
+                {
+                    const auto &value = item["value"];
+                    if (item["column"] != field.column() || value.isNull() || (!value.isIntegral() && !value.isString()))
+                        continue;
+                    const auto text = value.asString();
+                    std::int64_t id{};
+                    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), id);
+                    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() ||
+                        std::find(field.keys().begin(), field.keys().end(), id) != field.keys().end())
+                        continue;
+                    std::string options;
+                    for (int i = 0; i < std::min(10, field.keys_size()); ++i)
+                        options += (i ? "、" : "") + std::to_string(field.keys(i));
+                    return "未生成写入计划。字段 `" + field.column() + "` 的编号 " + std::to_string(id) +
+                           " 在 `" + field.parent_table() + "." + field.parent_column() + "` 中不存在。" +
+                           (options.empty() ? "当前没有可关联的记录。" : "请使用已有编号，例如 " + options + "。");
+                }
+            }
+            return {};
+        }
+
         std::string PlanPreview(const std::string &label, const Json::Value &plan, const std::string &id)
         {
             // 用户需要直接核对中文条件和写入值，保留字符串引号和原始字符。
@@ -249,6 +292,8 @@ update 的每项可用 expression 代替 value 做逐行计算；select 可用 e
                 {
                     if (text.empty())
                         text = title;
+                    else if (key == std::string_view("values") && plan["operation"] == "insert" && item["column"] == plan[key][0]["column"])
+                        text += "\n\n";
                     else
                         text += "，";
                     text += item["column"].asString();
@@ -565,6 +610,8 @@ update 的每项可用 expression 代替 value 做逐行计算；select 可用 e
             column["name"] = col.name();
             column["type"] = col.type();
             column["nullable"] = col.nullable();
+            if (col.auto_increment_presence_case() == DatabaseColumnInfo::kAutoIncrement)
+                column["autoIncrement"] = col.auto_increment();
             if (col.default_value_presence_case() == DatabaseColumnInfo::kDefaultValue)
                 column["defaultValue"] = col.default_value();
             planning["structure"].append(std::move(column));
@@ -572,6 +619,29 @@ update 的每项可用 expression 代替 value 做逐行计算；select 可用 e
         planning["primaryKey"] = Json::Value(Json::arrayValue);
         for (const auto &key : schema.table_schema().primary_key())
             planning["primaryKey"].append(key);
+        if (schema.count_presence_case() == GetTableStructResult::kRowCount)
+            planning["rowCount"] = Json::UInt64(schema.row_count());
+        for (const auto &index : schema.table_schema().indexes())
+        {
+            if (!index.unique())
+                continue;
+            Json::Value columns(Json::arrayValue);
+            for (const auto &part : index.columns())
+                if (!part.name().empty())
+                    columns.append(part.name());
+            if (!columns.empty() && static_cast<int>(columns.size()) == index.columns_size())
+                planning["uniqueKeys"].append(columns);
+        }
+        for (const auto &field : schema.references())
+        {
+            Json::Value ref(Json::objectValue);
+            ref["column"] = field.column();
+            ref["complete"] = field.complete();
+            ref["keys"] = Json::Value(Json::arrayValue);
+            for (const auto key : field.keys())
+                ref["keys"].append(Json::Int64(key));
+            planning["references"].append(ref);
+        }
         planning["samples"] = AIQueryRows(sample.columns(), sample.rows());
         check_open();
         const auto plan_json = ReadModelObject(_run_model(model, kPlanPrompt, modelBridge::compactJson(planning), {}, {}));
@@ -589,6 +659,11 @@ update 的每项可用 expression 代替 value 做逐行计算；select 可用 e
 
         // 模型给出结构化计划，后端按实际表结构生成带参数的 SQL。
         auto plan = BuildAIPlan(plan_json, schema.table_schema(), scope.table);
+        if (const auto problem = ReferenceProblem(plan_json, schema); !problem.empty())
+        {
+            reply(problem);
+            return;
+        }
         if (session.sessionType == "db")
             RememberTable(session, scope.table);
         ApplyScope(plan.statement, request, scope);

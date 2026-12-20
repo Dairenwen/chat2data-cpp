@@ -68,3 +68,13 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# Deployment configuration and staged dependencies
+.env
+.env.*
+!.env.example
+/.docker-input/
+
+/config/local/
+/config/docker/
+/release/

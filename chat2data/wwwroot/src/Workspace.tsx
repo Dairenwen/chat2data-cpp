@@ -23,7 +23,7 @@ export function Workspace({ route, onLogout }: { route: Route; onLogout: () => v
   switch (route) {
     case "plain": return <PlainChat />
     case "excel": return <ExcelPage />
-    case "db": return <DbPage />
+    case "db": return <DbPage key={location.hash} />
     case "files": return <FilesPage />
     case "history": return <HistoryPage />
     case "profile": return <ProfilePage onLogout={onLogout} />

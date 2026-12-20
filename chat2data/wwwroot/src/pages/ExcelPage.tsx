@@ -60,14 +60,12 @@ export function ExcelPage() {
   const [fileId, setFileId] = useState("")
   const [preview, setPreview] = useState<ExcelPreview>()
   const [tab, setTab] = useState<"data" | "analysis">("data")
-  const [replacing, setReplacing] = useState(false)
   const [picking, setPicking] = useState(false)
   const upload = useUpload(async ({ fileId: id, preview: data }: UploadResult, _file, signal) => {
     const chatId = await bindFile(id, signal)
     if (signal.aborted) return
     setFileId(id)
     setPreview(data)
-    setReplacing(false)
     setTab("data")
     navigate("excel", chatId ? { open: chatId } : { file: id })
   })
@@ -77,7 +75,6 @@ export function ExcelPage() {
       upload.reset()
       setFileId("")
       setPreview(undefined)
-      setReplacing(false)
       setPicking(false)
       setTab("data")
     },
@@ -95,7 +92,12 @@ export function ExcelPage() {
     setPreview(undefined)
   }, [fileParam])
 
-  // 空会话可以更换文件。已有问答时，另开工作区保留原文件与历史的对应关系。
+  function switchFile() {
+    if (assistant.chat.streaming || !window.confirm("切换后将在新会话中选择文件，当前工作副本不会带入新会话。确定切换吗？")) return
+    navigate("excel", { new: String(Date.now()) })
+  }
+
+  // 每个会话仅允许首次关联或同一文件重试。
   async function bindFile(id: string, signal?: AbortSignal) {
     if (!chatSessionId || assistant.chat.messages.length) return
     await files.mapChat(id, chatSessionId, signal)
@@ -119,7 +121,6 @@ export function ExcelPage() {
       setFileId(id)
       setPreview(undefined)
       setPicking(false)
-      setReplacing(false)
       navigate("excel", chatId ? { open: chatId } : { file: id })
     } catch (failure) {
       toast.error(errorMessage(failure))
@@ -134,8 +135,10 @@ export function ExcelPage() {
   })
   const info = overview.data
 
-  const showUpload = !fileId || replacing || upload.active || upload.stage === "error"
-  const data = picking ? (
+  const showUpload = !fileId || upload.active || upload.stage === "error"
+  const data = (query.has("new") || (query.has("open") && !chatSessionId)) ? (
+    <div className="p-4 text-sm">{assistant.history.error ? "会话加载失败" : "正在打开会话…"}</div>
+  ) : picking ? (
     <FilePicker onPick={(id) => void pickExisting(id)} onCancel={() => setPicking(false)} />
   ) : showUpload ? (
     <div className="flex min-h-full flex-col">
@@ -151,9 +154,6 @@ export function ExcelPage() {
         onRetry={upload.retry}
         onPickExisting={() => setPicking(true)}
       />
-      {replacing && !upload.active && (
-        <div className="px-4 pb-4"><Button variant="ghost" size="sm" onClick={() => { setReplacing(false); upload.reset() }}>取消更换</Button></div>
-      )}
     </div>
   ) : (
     <div className="flex h-full min-h-0 flex-col">
@@ -164,7 +164,7 @@ export function ExcelPage() {
             {formatSize(info.fileSize)} · {info.excelData.sheets.length} 个工作表
           </span>
         )}
-        <Button variant="outline" size="sm" disabled={assistant.chat.streaming} onClick={() => setReplacing(true)}>更换文件</Button>
+        <Button variant="outline" size="sm" disabled={assistant.chat.streaming} onClick={() => switchFile()}>更换文件</Button>
       </div>
       <div className="min-h-0 flex-1"><SheetPreview key={fileId} fileId={fileId} initial={info} /></div>
     </div>
@@ -179,7 +179,7 @@ export function ExcelPage() {
         busy={upload.active || picking || assistant.creating}
         onCreate={() => void createSession()}
         onSend={(text) => fileId ? assistant.send(text, { fileId }) : toast.info("请先上传或选择 Excel 文件。")}
-        onAttach={() => picker.current?.click()}
+        onAttach={() => fileId ? switchFile() : picker.current?.click()}
       />
       <input
         ref={picker}
@@ -190,7 +190,6 @@ export function ExcelPage() {
           const file = event.target.files?.[0]
           event.target.value = ""
           if (!file) return
-          setReplacing(true)
           setTab("data")
           void upload.start(file)
         }}
@@ -200,6 +199,7 @@ export function ExcelPage() {
 
   return (
     <AssistantWorkbench
+      selectSource={!!chatSessionId && !fileId && !assistant.history.loading}
       title="智能 Excel 助手"
       chat={chatArea}
       data={data}

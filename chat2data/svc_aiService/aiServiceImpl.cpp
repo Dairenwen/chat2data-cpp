@@ -204,6 +204,7 @@ namespace chat2data
         };
 
         auto code = ErrorCode::SUCCESS;
+        std::string detail;
         try
         {
             _business.Send(input, *turn, output, check_open);
@@ -211,6 +212,7 @@ namespace chat2data
         catch (const Chat2DataException &failure)
         {
             code = failure.Code();
+            detail = failure.Description();
         }
         catch (const std::exception &)
         {
@@ -228,7 +230,7 @@ namespace chat2data
             {
                 SendMessageFrame frame;
                 frame.mutable_error()->set_error_code(static_cast<int>(code));
-                frame.mutable_error()->set_error_msg(error2String(code));
+                frame.mutable_error()->set_error_msg(detail.empty() ? error2String(code) : detail);
                 // 握手后的业务错误走错误帧，发送时遇到关流就进入统一收尾。
                 try
                 {

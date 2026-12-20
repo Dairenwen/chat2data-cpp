@@ -1,6 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { ai, type ChatSession } from "../api/ai"
+import { db, isConnectionUnavailable } from "../api/db"
+import { forgetSource } from "../store/db"
 import { errorMessage } from "../api/client"
 import { navigate } from "../lib/router"
 import { toast } from "../store/toast"
@@ -13,6 +15,12 @@ export function DeleteSessionDialog({ removing, setRemoving }: Props) {
   const remove = useMutation({
     mutationFn: (chatSessionId: string) => ai.deleteSession(chatSessionId),
     onSuccess: (_, id) => {
+      if (removing?.sessionType === "db") {
+        const connectionId = forgetSource(id)
+        if (connectionId) void db.disconnect(connectionId).catch(error => {
+          if (!isConnectionUnavailable(error)) toast.info("数据库连接未能立即关闭，将由服务端回收。")
+        })
+      }
       const current = new URLSearchParams(location.hash.split("?")[1])
       if (current.get("open") === id && removing) navigate(removing.sessionType)
       queryClient.setQueryData<ChatSession[]>(["chatSessions"], (items) => items?.filter((item) => item.chatSessionId !== id))

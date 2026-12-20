@@ -1,0 +1,185 @@
+name: chat2data
+x-service: &service
+  image: chat2data:0.1.0
+  platform: linux/amd64
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 30s
+  healthcheck:
+    test:
+      - CMD
+      - /bin/bash
+      - -ec
+      - |
+        while IFS='=' read -r key port; do
+          case "$$key" in
+            --gateway_port|--user_port|--notify_port|--excel_port|--file_port|--db_port|--ai_port)
+              exec 3<>"/dev/tcp/127.0.0.1/$$port"
+              exit 0 ;;
+          esac
+        done < /app/service.flags
+        exit 1
+    interval: 10s
+    timeout: 5s
+    retries: 8
+    start_period: 15s
+x-deps: &deps
+  dev-etcd: {condition: service_healthy}
+  dev-mysql: {condition: service_healthy}
+  dev-redis: {condition: service_healthy}
+  dev-storage: {condition: service_healthy}
+x-file: &mount
+  type: bind
+  read_only: true
+  bind: {create_host_path: false}
+
+services:
+  dev-mysql:
+    image: mysql:8.0.40
+    restart: unless-stopped
+    # Official entrypoint reads passwords from files after dropping to the mysql UID.
+    environment:
+      MYSQL_DATABASE_FILE: /run/secrets/mysql-database
+      MYSQL_USER_FILE: /run/secrets/mysql-user
+      MYSQL_ROOT_HOST_FILE: /run/secrets/mysql-root-host
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql-password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql-root
+    volumes:
+      - mysql:/var/lib/mysql
+      - {<<: *mount, source: ./config/docker/mysql-root-host, target: /run/secrets/mysql-root-host}
+      - {<<: *mount, source: ./config/docker/mysql-user, target: /run/secrets/mysql-user}
+      - {<<: *mount, source: ./config/docker/mysql-database, target: /run/secrets/mysql-database}
+      - {<<: *mount, source: ./config/docker/mysql-root, target: /run/secrets/mysql-root}
+      - {<<: *mount, source: ./config/docker/mysql-password, target: /run/secrets/mysql-password}
+      - {<<: *mount, source: ./config/docker/mysql-client.cnf, target: /run/secrets/mysql-client.cnf}
+      - {<<: *mount, source: ./chat2data/data/sql, target: /docker-entrypoint-initdb.d}
+    healthcheck:
+      test: ["CMD", "mysql", "--defaults-extra-file=/run/secrets/mysql-client.cnf", "-h127.0.0.1", "chat2data", "-e", "SELECT 1 FROM tbl_user, tbl_session, tbl_chatSession, tbl_fileInfo, tbl_worksheet LIMIT 0"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  dev-redis:
+    image: redis:7.4.1
+    restart: unless-stopped
+    command: ["redis-server", "/etc/redis.conf"]
+    volumes:
+      - redis:/data
+      - {<<: *mount, source: ./config/docker/redis.conf, target: /etc/redis.conf}
+    healthcheck:
+      test: ["CMD-SHELL", "(sed -n 's/^requirepass /AUTH /p' /etc/redis.conf; echo PING) | redis-cli --raw | grep -qx PONG"]
+      interval: 5s
+      retries: 12
+
+  dev-etcd:
+    image: gcr.io/etcd-development/etcd:v3.5.12
+    restart: unless-stopped
+    command: ["/usr/local/bin/etcd", "--data-dir=/var/lib/etcd", "--listen-client-urls=http://0.0.0.0:2379", "--advertise-client-urls=http://dev-etcd:2379"]
+    volumes: [etcd:/var/lib/etcd]
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 5s
+      retries: 12
+
+  dev-tracker:
+    image: &fastdfs crpi-l2mxiaa0yapq1c5e.cn-chengdu.personal.cr.aliyuncs.com/bite-dev-environment/fastdfs-dev:1.0
+    platform: linux/amd64
+    restart: unless-stopped
+    entrypoint: ["/fastdfs/bin/fdfs_trackerd", "-N", "/fastdfs/etc/tracker.conf"]
+    volumes: [tracker:/opt/fastdfs]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/22122"]
+      interval: 5s
+      retries: 15
+
+  dev-storage:
+    image: *fastdfs
+    platform: linux/amd64
+    restart: unless-stopped
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        sed -i 's/^tracker_server =.*/tracker_server = dev-tracker:22122/' /fastdfs/etc/storage.conf
+        exec /fastdfs/bin/fdfs_storaged -N /fastdfs/etc/storage.conf
+    depends_on:
+      dev-tracker: {condition: service_healthy}
+    volumes: [storage:/opt/fastdfs]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/23000"]
+      interval: 5s
+      retries: 30
+
+  notify:
+    <<: *service
+    command: ["notify_service", "--flagfile=/app/service.flags"]
+    volumes:
+      - {<<: *mount, source: ./config/docker/notify.flags, target: /app/service.flags}
+    depends_on:
+      dev-etcd: {condition: service_healthy}
+
+  user:
+    <<: *service
+    command: ["user_service", "--flagfile=/app/service.flags"]
+    volumes:
+      - {<<: *mount, source: ./config/docker/user.flags, target: /app/service.flags}
+    depends_on:
+      <<: *deps
+      notify: {condition: service_healthy}
+
+  excel:
+    <<: *service
+    command: ["excel_parse_service", "--flagfile=/app/service.flags"]
+    volumes:
+      - {<<: *mount, source: ./config/docker/excel.flags, target: /app/service.flags}
+    depends_on:
+      dev-etcd: {condition: service_healthy}
+      dev-storage: {condition: service_healthy}
+
+  file:
+    <<: *service
+    command: ["file_service", "--flagfile=/app/service.flags"]
+    volumes:
+      - {<<: *mount, source: ./config/docker/file.flags, target: /app/service.flags}
+    depends_on: *deps
+
+  db:
+    <<: *service
+    command: ["db_service", "--flagfile=/app/service.flags"]
+    depends_on: *deps
+    volumes:
+      - db:/state
+      - {<<: *mount, source: ./config/docker/db.flags, target: /app/service.flags}
+
+  ai:
+    <<: *service
+    command: ["ai_service", "--flagfile=/app/service.flags"]
+    depends_on: *deps
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ai:/state
+      - {<<: *mount, source: ./config/docker/ai.flags, target: /app/service.flags}
+      - {<<: *mount, source: ./config/docker/ai-models.json, target: /app/ai-models.json}
+
+  gateway:
+    <<: *service
+    build: .
+    command: ["gateway_service", "--flagfile=/app/service.flags"]
+    volumes:
+      - {<<: *mount, source: ./config/docker/gateway.flags, target: /app/service.flags}
+    ports: ["127.0.0.1:9000:9000"]
+    depends_on:
+      user: {condition: service_healthy}
+      notify: {condition: service_healthy}
+      excel: {condition: service_healthy}
+      file: {condition: service_healthy}
+      db: {condition: service_healthy}
+      ai: {condition: service_healthy}
+
+volumes:
+  mysql:
+  redis:
+  etcd:
+  tracker:
+  storage:
+  db:
+  ai:

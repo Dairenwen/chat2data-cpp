@@ -386,6 +386,11 @@ namespace chat2data
                 columns.append(std::move(item));
             }
 
+            const auto &data = response.result().table_data();
+            result["tableData"]["totalRows"] = Json::UInt64(data.total_rows());
+            result["tableData"]["totalPages"] = Json::UInt64(data.total_pages());
+            result["tableData"]["currentPage"] = data.current_page();
+            result["tableData"]["pageSize"] = data.page_size();
             auto &rows = result["tableData"]["rows"] = Json::Value(Json::arrayValue);
             for (const auto &row : response.result().table_data().rows())
             {
@@ -1204,10 +1209,16 @@ namespace chat2data
         rpc.set_connection_id(Utils::ReadJsonString(body, "connectionId"));
         rpc.set_table_name(Utils::ReadJsonString(body, "tableName"));
         const auto &force_original = body["forceOriginal"];
-        const bool has_fields = !rpc.connection_id().empty() && !rpc.table_name().empty() && force_original.isBool();
+        const bool has_fields = !rpc.connection_id().empty() && !rpc.table_name().empty() && force_original.isBool()
+            && (!body.isMember("pageNumber") || body["pageNumber"].isUInt())
+            && (!body.isMember("pageSize") || body["pageSize"].isUInt());
         // false 交给数据库服务决定是否读取备份，为true则强制读取原始数据
         if (has_fields)
+        {
             rpc.set_force_original(force_original.asBool());
+            if (body.isMember("pageNumber")) rpc.set_page_number(body["pageNumber"].asUInt());
+            if (body.isMember("pageSize")) rpc.set_page_size(body["pageSize"].asUInt());
+        }
         ForwardDatabase(*_channels, response, rpc, has_fields, &DatabaseService_Stub::GetTableData, DatabaseTableDataResult);
     }
 

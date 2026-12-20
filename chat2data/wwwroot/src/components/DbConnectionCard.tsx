@@ -16,7 +16,7 @@ export function DbConnectionCard({ info, operation, onUse, onSwitch, onDisconnec
             <span className="text-sm font-medium">当前数据库连接</span>
             <Badge>{info.type}</Badge>
           </div>
-          <p className="truncate text-sm text-muted-foreground" title={info.label}>{info.label}</p>
+          {info.type === "MySQL" && <p className="truncate text-sm text-muted-foreground" title={info.label}>{info.label}</p>}
         </div>
       </div>
       <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-2">

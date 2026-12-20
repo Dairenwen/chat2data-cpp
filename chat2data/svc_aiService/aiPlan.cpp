@@ -237,31 +237,61 @@ namespace chat2data
         else if (operation == "insert" || operation == "update")
         {
             const auto &values = List(plan, "values");
-            // 新增只指定一行的值，更新还需要明确的筛选条件。
+            // 多行新增按首列重复划分行，每行必须具有完全相同且不重复的字段。
             const bool insert = operation == "insert";
             if (values.empty() || (insert ? !filters.empty() : filters.empty()))
                 RejectPlan();
 
             // 先绑定写入值，再生成 WHERE，保持参数顺序与占位符一致。
-            const auto fields = Join(values, ", ", [&](const auto &item)
-                                     {
-                                        const auto name = column(Utils::ReadJsonString(item, "column"));
-                                        if (item.isMember("expression"))
-                                        {
-                                            if (insert || item.isMember("value"))
-                                                RejectPlan();
-                                            return name + "=" + expression(item["expression"]);
-                                        }
-                                        if (!item.isMember("value"))
-                                            RejectPlan();
-                                        Param(result.statement, item["value"]);
-                                        return insert ? name : name + "=?"; });
-            if (insert)
+            std::vector<std::string> names;
+            std::string fields, placeholders;
+            unsigned pos = 0;
+            bool repeated = false;
+            for (const auto &item : values)
             {
-                const auto placeholders = Join(values, ", ", [](const auto &)
-                                               { return "?"; });
-                sql = "INSERT INTO " + Quote(table) + " (" + fields + ") VALUES (" + placeholders + ")";
+                const auto name = column(Utils::ReadJsonString(item, "column"));
+                if (insert && !names.empty() && name == names.front())
+                {
+                    if (pos != names.size())
+                        throw Chat2DataException(ErrorCode::AI_QUERY_REJECTED, ErrorDetail::Layout);
+                    repeated = true;
+                    pos = 0;
+                }
+                if (repeated)
+                {
+                    if (pos >= names.size() || name != names[pos])
+                        throw Chat2DataException(ErrorCode::AI_QUERY_REJECTED, ErrorDetail::Layout);
+                }
+                else
+                {
+                    if (std::find(names.begin(), names.end(), name) != names.end())
+                        throw Chat2DataException(ErrorCode::AI_QUERY_REJECTED, ErrorDetail::Layout);
+                    names.push_back(name);
+                    if (pos) fields += ", ";
+                    fields += name;
+                }
+                if (item.isMember("expression"))
+                {
+                    if (insert || item.isMember("value"))
+                        RejectPlan();
+                    fields += "=" + expression(item["expression"]);
+                }
+                else
+                {
+                    if (!item.isMember("value"))
+                        RejectPlan();
+                    Param(result.statement, item["value"]);
+                    if (insert)
+                        placeholders += pos ? ", ?" : (repeated ? "), (?" : "(?");
+                    else
+                        fields += "=?";
+                }
+                ++pos;
             }
+            if (pos != names.size())
+                throw Chat2DataException(ErrorCode::AI_QUERY_REJECTED, ErrorDetail::Layout);
+            if (insert)
+                sql = "INSERT INTO " + Quote(table) + " (" + fields + ") VALUES " + placeholders + ")";
             else
                 sql = "UPDATE " + Quote(table) + " SET " + fields + where();
         }

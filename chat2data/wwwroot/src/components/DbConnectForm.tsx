@@ -14,7 +14,7 @@ import { cn, formatDateTime, formatSize } from "../lib/utils"
 import { PasswordInput } from "./PasswordInput"
 import { Button, Input } from "./ui"
 
-export type ConnectedInfo = { connectionId: string; type: "MySQL" | "SQLite"; label: string }
+export type ConnectedInfo = { chatId: string; connectionId: string; type: "MySQL" | "SQLite"; label: string }
 type Props = { onConnect: (database: DatabaseConfig, label: string) => Promise<void> }
 
 const connectionFields = "grid items-start gap-x-6 gap-y-5 @lg:grid-cols-2"

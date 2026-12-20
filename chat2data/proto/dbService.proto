@@ -246,7 +246,18 @@ message GetTableStructRequest {
   bool   force_original  = 8;  // true 读取原表结构，false 优先读取当前范围内的备份结构。
 }
 
+// 仅为单列整数外键提供有限的有效编号，截断时不能据此判定其他值无效。
+message DatabaseReference {
+  string column = 1;
+  string parent_table = 2;
+  string parent_column = 3;
+  repeated int64 keys = 4;
+  bool complete = 5;
+}
+
 message GetTableStructResult {
+  repeated DatabaseReference references = 2;
+  oneof count_presence { uint64 row_count = 3; }
   DatabaseTableSchema table_schema = 1; // 按列序排列的结构，AI 可据此生成文本描述。
 }
 

@@ -3,13 +3,53 @@
 import * as Tooltip from "@radix-ui/react-tooltip"
 import { ArrowDown, Check, ChevronDown, Copy, RefreshCw, ThumbsUp, ThumbsDown, Wrench } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { isUnavailable } from "../api/client"
+import { type ApiError, isUnavailable } from "../api/client"
 import type { ToolActivity } from "../api/ai"
 import type { ChatMessage } from "../hooks/useChat"
 import { toast } from "../store/toast"
 import { cn, copyText, toMillis } from "../lib/utils"
 import { hasMarkdown, Markdown } from "./Markdown"
 import { Button } from "./ui"
+
+const isConfirmation = (text?: string) => /^确认执行\s+message-\d+-\d+-\d+-\d+$/.test(text?.trim() ?? "")
+
+// 确认编号只能消费一次。重发原问题生成新计划，禁止直接重放写入确认。
+function originalQuestion(messages: ChatMessage[], index: number) {
+  if (isConfirmation(messages[index]?.content)) {
+    const plan = messages[index - 1]
+    if (plan?.role !== "assistant" || !plan.content.endsWith("确认后发送「" + messages[index].content.trim() + "」。")) return
+    index -= 2
+    if (isConfirmation(messages[index]?.content)) return
+  }
+  return messages[index]?.role === "user" ? messages[index].content : undefined
+}
+
+const recovery: Record<number, string> = {
+  301: "请重新连接原数据库并选择数据表。",
+  305: "请刷新表预览，检查目标表和字段是否仍然存在。",
+  306: "请使用当前表的可见字段，修改或删除时请提供明确条件。",
+  307: "请核对数据类型、必填列、唯一值和关联编号。",
+  308: "请缩小筛选范围或分批处理。",
+  309: "请先核对当前数据，再缩小操作范围。",
+  310: "当前连接只允许查询，请改用可写的工作副本。",
+  311: "请检查表结构是否受支持，以及数据库账号是否允许创建临时表。",
+  604: "请重新打开原文件或连接原数据库，确认目标表仍可访问。",
+  605: "请检查列名、筛选条件及每行的字段顺序。",
+}
+
+function ExecutionError({ error, confirming }: { error: ApiError; confirming: boolean }) {
+  const uncertain = confirming && (error.kind !== "business" || ![301, 306, 307, 308, 310, 311, 604, 605].includes(error.code))
+  const reason = isUnavailable(error) ? "后端接口暂未接通：" + error.message.replace(/^后端接口暂未接通：/, "") : error.message
+  const help = uncertain ? "请先查看工作副本，确认是否已写入，避免重复操作。"
+    : !/[。！？]/.test(reason) ? recovery[error.code] : undefined
+  return (
+    <div role="alert" className="grid gap-1 text-sm">
+      <p className="text-destructive">{confirming && (uncertain ? "写入结果待核实 · " : "工作副本写入失败 · ")}{reason}</p>
+      {help && <p className="text-muted-foreground">{help}</p>}
+      {confirming && <p className="text-muted-foreground">原确认编号不能重复使用。重新生成计划后，请核对内容再确认。</p>}
+    </div>
+  )
+}
 
 function CopyButton({ text, label = "复制回答" }: { text: string; label?: string }) {
   const [done, setDone] = useState(false)
@@ -80,9 +120,9 @@ function Rating({ storageKey }: { storageKey: string }) {
   ))
 }
 
-type Props = { canConfirm: boolean; sessionId: string; onResend: (text: string) => void; busy?: boolean; messages: ChatMessage[]; streaming: boolean; onRetry: () => void }
+type Props = { onResendBlocked?: () => void; canConfirm: boolean; sessionId: string; onResend: (text: string) => void; busy?: boolean; messages: ChatMessage[]; streaming: boolean; onRetry: () => void }
 
-export function MessageList({ canConfirm, sessionId, onResend, busy, messages, streaming, onRetry }: Props) {
+export function MessageList({ canConfirm, sessionId, onResend, onResendBlocked, busy, messages, streaming, onRetry }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const userNodes = useRef(new Map<string, HTMLDivElement>())
@@ -155,11 +195,7 @@ export function MessageList({ canConfirm, sessionId, onResend, busy, messages, s
                 {message.incomplete && !message.error && (
                   <p className="text-xs text-muted-foreground">已停止接收</p>
                 )}
-                {message.error && (
-                  <p role="alert" className="text-sm text-destructive">
-                    {isUnavailable(message.error) ? `后端接口暂未接通：${message.error.message.replace(/^后端接口暂未接通：/, "")}` : message.error.message}
-                  </p>
-                )}
+                {message.error && <ExecutionError error={message.error} confirming={canConfirm && isConfirmation(messages[i - 1]?.content)} />}
                 {i === last && confirmation && (
                   <div className="flex flex-wrap items-center gap-2">
                     <Button size="sm" disabled={busy} onClick={() => { pinned.current = true; onResend(confirmation) }}>
@@ -173,17 +209,29 @@ export function MessageList({ canConfirm, sessionId, onResend, busy, messages, s
                     <CopyButton text={message.content} />
                     {!message.incomplete && <>
                       <Rating storageKey={`chat2data:rating:${sessionId}:${i}`} />
-                      {messages[i - 1]?.role === "user" && (
+                      {messages[i - 1]?.role === "user" && (!canConfirm || originalQuestion(messages, i - 1)) && (
                         <Button variant="ghost" size="icon" className="size-7 rounded-full [&_svg]:size-3" title="重新发送" aria-label="重新发送"
-                          disabled={busy || streaming} onClick={() => {
+                          disabled={streaming || (busy && !onResendBlocked)} onClick={() => {
+                            if (busy) return onResendBlocked?.()
                             pinned.current = true
-                            onResend(messages[i - 1].content)
+                            const question = canConfirm ? originalQuestion(messages, i - 1) : messages[i - 1].content
+                            if (question) onResend(question)
                           }}><RefreshCw /></Button>
                       )}
                     </>}
                   </>}
                   {i === last && message.incomplete && !streaming && (
-                    <Button variant="ghost" size="sm" onClick={onRetry}><RefreshCw />重试</Button>
+                    canConfirm && isConfirmation(messages[i - 1]?.content) ? (
+                      <Button variant="ghost" size="sm" disabled={busy || !originalQuestion(messages, i - 1)}
+                        onClick={() => {
+                          const question = originalQuestion(messages, i - 1)
+                          if (!question) return
+                          pinned.current = true
+                          onResend(question)
+                        }}>
+                        <RefreshCw />重新生成计划
+                      </Button>
+                    ) : <Button variant="ghost" size="sm" disabled={busy} onClick={onRetry}><RefreshCw />重试</Button>
                   )}
                 </div>
               </article>

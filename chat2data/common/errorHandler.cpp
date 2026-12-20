@@ -141,9 +141,33 @@ namespace chat2data
         return "未知服务";
     }
 
-    Chat2DataException::Chat2DataException(ErrorCode error_code)
+    namespace
+    {
+        constexpr const char *details[] = {
+            "外键校验失败。请确认关联编号在原数据库的父表中存在，其他表的工作副本不会参与校验。",
+            "主键或唯一值重复。请检查新增的编号以及批次内是否有重复值。",
+            "必填列缺少值。请补齐非空字段后重新生成计划。",
+            "数据未通过表的 CHECK 约束。请检查数值范围和字段格式。",
+            "无法为当前表建立外键依赖副本。请检查父表是否存在、引用是否循环以及关联字段是否有效。",
+            "工作副本暂不支持生成列或隐藏列。请改用只含普通列的表。",
+            "MySQL 临时表无法保留当前表的外键约束。请改用独立的无外键测试表。",
+            "原表自增序列超出副本可恢复的范围，已停止创建副本以免复用旧编号。",
+            "创建工作副本时数据库拒绝访问。请检查读取原表及创建临时表的权限。",
+            "写入计划中的字段重复或各行字段顺序不一致。请按相同列顺序重新生成计划。"};
+        static_assert(sizeof(details) / sizeof(*details) == static_cast<unsigned>(ErrorDetail::None));
+    }
+
+    ErrorDetail knownDetail(const std::string &description)
+    {
+        for (unsigned i = 0; i < static_cast<unsigned>(ErrorDetail::None); ++i)
+            if (description == details[i])
+                return static_cast<ErrorDetail>(i);
+        return ErrorDetail::None;
+    }
+
+    Chat2DataException::Chat2DataException(ErrorCode error_code, ErrorDetail detail)
         : _error_code(error_code),
-          _error_description(error2String(_error_code)),
+          _error_description(detail == ErrorDetail::None ? error2String(error_code) : details[static_cast<unsigned>(detail)]),
           _message(getServiceName(_error_code) + ": " + _error_description)
     {
     }
